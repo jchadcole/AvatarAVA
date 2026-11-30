@@ -138,6 +138,10 @@ const KioskScreen = z.object({
 
 export const ShowFile = z.object({
   id: z.string(),
+  /** Which demo version this profile is, e.g. 1 for the human avatar and 2 for the robot scene. */
+  version: z.number().int().positive().optional(),
+  /** A short name for that version, shown on the admin page, e.g. "Human avatar". */
+  versionName: z.string().optional(),
   eventName: z.string(),
   company: z.string(),
   avatarName: z.string(),

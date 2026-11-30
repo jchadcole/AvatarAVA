@@ -158,6 +158,11 @@ textarea {
   border-bottom: 1px solid var(--line);
 }
 
+#version {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 #live {
   margin: 0;
   flex: 1;
@@ -375,6 +380,10 @@ textarea.invalid {
   border-top: 1px solid var(--line);
 }
 
+#save-note {
+  width: min(320px, 35vw);
+}
+
 #save-status {
   flex: 1;
   margin: 0;
@@ -431,5 +440,62 @@ textarea.invalid {
 
   .file-bar {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ---- Change log ---- */
+
+.revisions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.revision {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.revision-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.revision-head time {
+  font-size: 13px;
+  flex: 1;
+}
+
+.revision-head .badge {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ok);
+}
+
+.revision-note {
+  margin: 8px 0 0;
+}
+
+.revision-changes {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  #save-note {
+    width: 100%;
+    order: 3;
+  }
+
+  #savebar {
+    flex-wrap: wrap;
   }
 }

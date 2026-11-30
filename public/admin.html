@@ -23,6 +23,7 @@
       <header id="topbar">
         <h1>Ava admin</h1>
         <p id="live" role="status"></p>
+        <span id="version" class="muted" title="Build running on this computer"></span>
         <button id="sign-out" class="link">Sign out</button>
       </header>
       <p id="overrides" class="banner" hidden></p>
@@ -59,6 +60,7 @@
 
       <footer id="savebar">
         <p id="save-status" role="status"></p>
+        <input id="save-note" maxlength="500" placeholder="What changed? (optional, for the change log)" aria-label="What changed, for the change log" />
         <button id="revert">Discard changes</button>
         <button id="save" class="primary">Save</button>
       </footer>

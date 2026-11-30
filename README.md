@@ -85,6 +85,8 @@ Turn it on with a strong admin password kept in 1Password, the same way as the A
 
 - **Profiles.** Each folder in `shows/` is one Ava profile: her persona, knowledge, face, voice, brain and screen text. The sidebar lists them; one is **Live**. **New profile** copies an existing one (persona, knowledge, logo and all) so you can make, say, a CDC-show Ava next to the Genesys one. **Make active** switches every kiosk to the profile you are looking at. The pick is saved in `shows/.active`, so it survives a restart; delete that file to go back to `SHOW` in `.env`.
 - **Editing.** Tabs cover the screen text (headline, subtitle, start screen, transcript names, tap-to-ask buttons, image-scene bubble headings), the look (colors, logo, layout), who Ava is (name, greeting, face, avatar IDs, voices, brain), the fixed spoken lines, the persona prompt, the knowledge files, and the whole `show.json` for everything else. **Save** checks the profile first and refuses anything the kiosk could not load, naming the problem.
+- **Versions.** Each profile carries a demo version number and name in its `show.json` (`"version"`, `"versionName"`), set on the **Ava** tab. The human avatar (`demo`) is **Version 1** and the robot scene (`demo-scene`) is **Version 2**; the sidebar lists them that way, and **New profile** gives a copy the next number.
+- **Change log and rollback.** Every save is kept as a numbered revision on the version's **Change log** tab, with when it was saved, what changed, and the optional note typed next to **Save**. **Roll back to this** puts the version back the way it was at that revision in one click (show.json, persona and knowledge), goes live at once if the version is live, and is itself logged, so a rollback can be undone the same way. Revisions are kept in `shows/<profile>/.history/` on the kiosk computer (the last 100, not committed to git); hand edits to the files show up in the log at the next save.
 - **Live updates.** Saving the live profile, or making another one live, pushes the change to every open kiosk page over its existing connection; nothing restarts or reloads. Text and colors change on screen at once. A kiosk with a visitor keeps its current face, voice and brain until the visitor leaves, then switches; a kiosk with nobody at it switches straight away. Hand edits to the live profile's files are picked up the same way within about two seconds.
 - **What stays fixed.** The guardrail layers run the same for every profile. `.env` settings such as `AVA_RENDERER`, `LIVEAVATAR_AVATAR_ID` or `AVA_BRAIN` still win over a profile's own; the admin page lists any that are set. API keys stay in `.env` and are never shown on the page.
 
@@ -194,6 +196,18 @@ npm test          # unit tests for chunking, guardrails and the conversation flo
 npm run typecheck
 npm run dev       # rebuilds the client, restarts the server on change
 ```
+
+## Versions and releases
+
+The version lives in `package.json` and each release is listed in [CHANGELOG.md](CHANGELOG.md). To see which build a kiosk is running, look at the first line in Terminal (`Ava v0.1.0 (a1b2c3d)`), the top bar of the admin page, or open `http://localhost:3000/api/version`. "modified" after the commit means the kiosk has local edits that are not committed.
+
+To cut a release from an up-to-date `main`:
+
+1. Move the notes under **Unreleased** in `CHANGELOG.md` to a new version heading and commit.
+2. `npm version minor` (a new feature) or `npm version patch` (a fix). This bumps `package.json`, commits, and tags `vX.Y.Z`.
+3. `git push --follow-tags`, then make a GitHub release from the tag if you want one.
+
+If you copy the app to a kiosk without its `.git` folder, set `APP_COMMIT` in `.env` so the build still shows its commit.
 
 ## Known gaps in this pilot
 

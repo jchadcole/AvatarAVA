@@ -22,10 +22,27 @@ interface Profile {
 
 interface State {
   active: string;
-  profiles: { name: string; avatarName: string; eventName: string; company: string }[];
+  profiles: ProfileSummary[];
   kiosks: number;
   overrides: string[];
   running: Record<string, string>;
+}
+
+interface ProfileSummary {
+  name: string;
+  avatarName: string;
+  eventName: string;
+  company: string;
+  version: number | null;
+  versionName: string;
+}
+
+interface Revision {
+  rev: number;
+  savedAt: string;
+  action: "start" | "save" | "rollback" | "created";
+  note: string;
+  changes: string[];
 }
 
 type Kind = "text" | "textarea" | "lines" | "color" | "number" | "select";
@@ -89,6 +106,8 @@ const TABS: { id: string; label: string; intro?: string; fields?: Field[] }[] = 
     label: "Ava",
     intro: "Who Ava is, her face, voice and brain. Changes reach a kiosk when its current visitor leaves.",
     fields: [
+      { path: "version", label: "Version number", kind: "number", min: 1, step: 1, help: "Which demo version this profile is, e.g. 1 for the human avatar." },
+      { path: "versionName", label: "Version name", kind: "text", help: "A short name for the version, e.g. Human avatar or Robot scene." },
       { path: "avatarName", label: "Ava's name", kind: "text" },
       { path: "company", label: "Company", kind: "text" },
       { path: "eventName", label: "Event", kind: "text" },
@@ -124,7 +143,14 @@ const TABS: { id: string; label: string; intro?: string; fields?: Field[] }[] = 
   { id: "persona", label: "Persona" },
   { id: "knowledge", label: "Knowledge" },
   { id: "json", label: "show.json" },
+  { id: "history", label: "Change log" },
 ];
+
+/** "Version 1 · Human avatar", or the profile name for a profile with no version yet. */
+function versionTitle(p: { name: string; version?: unknown; versionName?: unknown }): string {
+  if (typeof p.version !== "number") return p.name;
+  return [`Version ${p.version}`, typeof p.versionName === "string" ? p.versionName : ""].filter(Boolean).join(" · ");
+}
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -215,9 +241,9 @@ async function loadState(): Promise<void> {
       button.className = "profile";
       button.setAttribute("aria-current", String(p.name === loaded?.name));
       const name = document.createElement("strong");
-      name.textContent = p.name;
+      name.textContent = versionTitle(p);
       const detail = document.createElement("span");
-      detail.textContent = [p.avatarName, p.eventName].filter(Boolean).join(" · ");
+      detail.textContent = [p.version !== null ? p.name : "", p.avatarName, p.eventName].filter(Boolean).join(" · ");
       button.append(name, detail);
       if (p.name === active) {
         const badge = document.createElement("em");
@@ -233,7 +259,8 @@ async function loadState(): Promise<void> {
   $("new-from").replaceChildren(
     ...state.profiles.map((p) => {
       const option = document.createElement("option");
-      option.value = option.textContent = p.name;
+      option.value = p.name;
+      option.textContent = versionTitle(p);
       option.selected = p.name === (loaded?.name ?? active);
       return option;
     }),
@@ -335,11 +362,14 @@ $("save").addEventListener("click", async () => {
   button.disabled = true;
   setStatus("Saving…");
   try {
+    const note = $<HTMLInputElement>("save-note");
     const result = await api<{ live: boolean }>("PUT", `/profiles/${encodeURIComponent(loaded.name)}`, {
       show: draft.show,
       persona: draft.persona,
       knowledge: changedFiles,
+      note: note.value,
     });
+    note.value = "";
     const tab = currentTab;
     await openProfile(loaded.name);
     currentTab = tab;
@@ -379,10 +409,10 @@ function set(obj: Json, path: string, value: unknown): void {
 
 function render(): void {
   if (!loaded || !draft) return;
-  $("profile-name").textContent = loaded.name;
-  $("profile-note").textContent = loaded.active
-    ? "Live on the kiosks. Saving updates them right away."
-    : "Not live. Save your edits, then make it active.";
+  $("profile-name").textContent = versionTitle({ name: loaded.name, ...(loaded.show as Json) });
+  $("profile-note").textContent = `Profile "${loaded.name}". ${
+    loaded.active ? "Live on the kiosks. Saving updates them right away." : "Not live. Save your edits, then make it active."
+  }`;
   $("activate").hidden = loaded.active;
   $("tabs").replaceChildren(
     ...TABS.map((tab) => {
@@ -412,6 +442,7 @@ function render(): void {
   else if (tab.id === "persona") pane.append(personaPane());
   else if (tab.id === "knowledge") pane.append(knowledgePane());
   else if (tab.id === "json") pane.append(jsonPane());
+  else if (tab.id === "history") pane.append(historyPane());
   $("panes").replaceChildren(pane);
   updateSaveBar();
 }
@@ -586,6 +617,119 @@ function applyJsonPane(): boolean {
   }
 }
 
+// ---- Change log and rollback --------------------------------------------
+
+const ACTION_LABEL: Record<Revision["action"], string> = {
+  start: "Starting point",
+  save: "Saved",
+  rollback: "Rolled back",
+  created: "Created",
+};
+
+function historyPane(): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "history";
+  const intro = document.createElement("p");
+  intro.className = "muted intro";
+  intro.textContent =
+    "Every save of this version, newest first. Roll back puts the version back the way it was then, and is itself saved here, so you can undo it the same way.";
+  const list = document.createElement("ol");
+  list.className = "revisions";
+  list.textContent = "Loading…";
+  wrap.append(intro, list);
+  const name = loaded!.name;
+  api<{ entries: Revision[] }>("GET", `/profiles/${encodeURIComponent(name)}/history`)
+    .then(({ entries }) => {
+      if (loaded?.name !== name) return;
+      list.replaceChildren(...entries.map((entry, i) => revisionRow(entry, i === 0)));
+    })
+    .catch((err) => {
+      if (!(err instanceof AuthError)) list.textContent = (err as Error).message;
+    });
+  return wrap;
+}
+
+function revisionRow(entry: Revision, current: boolean): HTMLElement {
+  const li = document.createElement("li");
+  li.className = "revision";
+  const head = document.createElement("div");
+  head.className = "revision-head";
+  const title = document.createElement("strong");
+  title.textContent = `Revision ${entry.rev} · ${ACTION_LABEL[entry.action] ?? entry.action}`;
+  const when = document.createElement("time");
+  when.dateTime = entry.savedAt;
+  when.textContent = new Date(entry.savedAt).toLocaleString();
+  when.className = "muted";
+  head.append(title, when);
+  if (current) {
+    const badge = document.createElement("em");
+    badge.className = "badge";
+    badge.textContent = "Current";
+    head.append(badge);
+  } else {
+    const button = document.createElement("button");
+    button.textContent = "Roll back to this";
+    button.addEventListener("click", () => void rollback(entry.rev, button));
+    head.append(button);
+  }
+  li.append(head);
+  if (entry.note) {
+    const note = document.createElement("p");
+    note.className = "revision-note";
+    note.textContent = entry.note;
+    li.append(note);
+  }
+  if (entry.changes.length) {
+    const changes = document.createElement("ul");
+    changes.className = "revision-changes muted";
+    const shown = entry.changes.slice(0, 8);
+    for (const change of shown) {
+      const item = document.createElement("li");
+      item.textContent = change;
+      changes.append(item);
+    }
+    if (entry.changes.length > shown.length) {
+      const more = document.createElement("li");
+      more.textContent = `and ${entry.changes.length - shown.length} more`;
+      changes.append(more);
+    }
+    li.append(changes);
+  } else if (entry.action === "save" || entry.action === "rollback") {
+    const none = document.createElement("p");
+    none.className = "revision-note muted";
+    none.textContent = "No changes to the settings.";
+    li.append(none);
+  }
+  return li;
+}
+
+async function rollback(rev: number, button: HTMLButtonElement): Promise<void> {
+  if (!loaded) return;
+  if (dirty()) {
+    setStatus("Save or discard your changes first.", "error");
+    return;
+  }
+  button.disabled = true;
+  setStatus(`Rolling back to revision ${rev}…`);
+  try {
+    const result = await api<{ live: boolean; rev: number }>(
+      "POST",
+      `/profiles/${encodeURIComponent(loaded.name)}/history/${rev}/rollback`,
+    );
+    await openProfile(loaded.name);
+    currentTab = "history";
+    render();
+    setStatus(
+      `Rolled back to revision ${rev} (saved as revision ${result.rev}).${result.live ? " Live on the kiosks now." : ""}`,
+      "ok",
+    );
+  } catch (err) {
+    if (err instanceof AuthError) return;
+    setStatus((err as Error).message, "error");
+    button.disabled = false;
+  }
+}
+
 // ---- Start --------------------------------------------------------------
 
 // Still signed in from before a reload? The cookie says so; fetch this session's CSRF token.
@@ -597,6 +741,16 @@ fetch("/api/admin/session", { credentials: "same-origin" })
     await start();
   })
   .catch(() => showLogin());
+
+// Show which build is running, so it is clear at a show what is installed.
+fetch("/api/version")
+  .then((res) => (res.ok ? res.json() : null))
+  .then((info: { label?: string; startedAt?: string } | null) => {
+    if (!info?.label) return;
+    $("version").textContent = `Build ${info.label}`;
+    if (info.startedAt) $("version").title = `Build running on this computer, started ${new Date(info.startedAt).toLocaleString()}`;
+  })
+  .catch(() => {});
 
 // Keep the kiosk count and live profile fresh (another admin may switch it).
 setInterval(() => {

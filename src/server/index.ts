@@ -19,10 +19,13 @@ import { createAnamSessionToken } from "./anam.ts";
 import { createLiteSessionToken } from "./liveavatar.ts";
 import { SourceMatcher } from "./sources.ts";
 import { TranscriptLog } from "./transcriptLog.ts";
+import { readBuildInfo, versionLabel } from "./version.ts";
 import { DeepgramStt, DeepgramTts, ElevenLabsTts, elevenLabsPlanCheck, FallbackTts, type Stt, type Tts } from "./voice.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const env = readEnv();
+const build = readBuildInfo(root);
+console.log(`Ava ${versionLabel(build)}`);
 const showsDir = path.join(root, "shows");
 const store = new ProfileStore(showsDir);
 
@@ -179,6 +182,12 @@ app.get(["/admin", "/admin.html"], (_req, res) => {
 });
 app.use(express.static(path.join(root, "public")));
 app.use("/show-assets", (req, res, next) => current.assets(req, res, next));
+
+// Which build is running, for checking a kiosk at a show. No secrets here.
+app.get(["/api/version", "/api/health"], (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ ok: true, ...build, label: versionLabel(build), profile: current.name });
+});
 
 app.get("/api/show", (_req, res) => {
   const { show, genesys, renderer, avatarId, sandbox, prewarm, voiceName } = current;

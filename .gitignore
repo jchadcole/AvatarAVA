@@ -6,3 +6,7 @@ public/app.js
 public/app.js.map
 public/backstage.js
 public/backstage.js.map
+shows/.active
+shows/**/*.tmp
+public/admin.js
+public/admin.js.map

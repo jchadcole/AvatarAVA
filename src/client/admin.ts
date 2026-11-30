@@ -598,6 +598,16 @@ fetch("/api/admin/session", { credentials: "same-origin" })
   })
   .catch(() => showLogin());
 
+// Show which build is running, so it is clear at a show what is installed.
+fetch("/api/version")
+  .then((res) => (res.ok ? res.json() : null))
+  .then((info: { label?: string; startedAt?: string } | null) => {
+    if (!info?.label) return;
+    $("version").textContent = info.label;
+    if (info.startedAt) $("version").title = `Build running on this computer, started ${new Date(info.startedAt).toLocaleString()}`;
+  })
+  .catch(() => {});
+
 // Keep the kiosk count and live profile fresh (another admin may switch it).
 setInterval(() => {
   if (!$("app").hidden) void loadState().catch(() => {});

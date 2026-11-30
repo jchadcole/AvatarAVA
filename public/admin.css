@@ -158,6 +158,11 @@ textarea {
   border-bottom: 1px solid var(--line);
 }
 
+#version {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 #live {
   margin: 0;
   flex: 1;

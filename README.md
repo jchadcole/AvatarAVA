@@ -195,6 +195,18 @@ npm run typecheck
 npm run dev       # rebuilds the client, restarts the server on change
 ```
 
+## Versions and releases
+
+The version lives in `package.json` and each release is listed in [CHANGELOG.md](CHANGELOG.md). To see which build a kiosk is running, look at the first line in Terminal (`Ava v0.1.0 (a1b2c3d)`), the top bar of the admin page, or open `http://localhost:3000/api/version`. "modified" after the commit means the kiosk has local edits that are not committed.
+
+To cut a release from an up-to-date `main`:
+
+1. Move the notes under **Unreleased** in `CHANGELOG.md` to a new version heading and commit.
+2. `npm version minor` (a new feature) or `npm version patch` (a fix). This bumps `package.json`, commits, and tags `vX.Y.Z`.
+3. `git push --follow-tags`, then make a GitHub release from the tag if you want one.
+
+If you copy the app to a kiosk without its `.git` folder, set `APP_COMMIT` in `.env` so the build still shows its commit.
+
 ## Known gaps in this pilot
 
 - The Anam face is built from Anam's SDK types and docs but not yet tested against a live Anam account; the cloud test environment can't reach api.anam.ai.

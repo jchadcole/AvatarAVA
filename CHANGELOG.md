@@ -1,0 +1,28 @@
+# Changelog
+
+What changed in each release of the Ava booth kiosk. The version in `package.json` is the one source of truth; the running build shows it in the Terminal at startup, at `/api/version`, and on the admin page.
+
+Versions follow [semantic versioning](https://semver.org/): while we are on 0.x, a **minor** bump (0.2.0) is a new feature or profile change worth noting at a show, and a **patch** bump (0.1.1) is a fix.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-30
+
+First tagged release: everything merged to `main` from the pilot PRs.
+
+### Added
+- Booth kiosk with a hosted avatar face (HeyGen LiveAvatar by default, Anam as a second face), a Claude brain, and layered guardrails (#1, #4).
+- ElevenLabs voice with a Deepgram fallback, and a check that warns when ElevenLabs is on the free plan (#4).
+- Optional Genesys AVA brain with Claude as the backup, and `GENESYS_ORIGIN` for domain-restricted deployments (#4, #5).
+- Backstage screen that shows what Ava is doing live (#4).
+- Kiosk layout from the booth mockup: show header, avatar, and a chat-style transcript (#6).
+- Image scene: a robot scene where the conversation types into speech bubbles instead of an avatar face (#9).
+- Admin page to switch Ava profiles and edit screen text live, with hardened sign-in (#10).
+- `demo-scene` profile next to the human-avatar `demo` profile (#11).
+- Version shown at startup, at `/api/version` (also `/api/health`), and on the admin page.
+
+### Changed
+- The kiosk shows the HeyGen LiveAvatar face by default again (#8).
+
+[Unreleased]: https://github.com/jchadcole/avatarava/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jchadcole/avatarava/releases/tag/v0.1.0

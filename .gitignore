@@ -16,6 +16,7 @@ public/app.js.map
 public/backstage.js
 public/backstage.js.map
 shows/.active
+shows/*/.history/
 shows/**/*.tmp
 public/admin.js
 public/admin.js.map

@@ -1,5 +1,7 @@
 {
   "id": "demo",
+  "version": 1,
+  "versionName": "Human avatar",
   "eventName": "Demo Show",
   "company": "Genesys",
   "avatarName": "Ava",

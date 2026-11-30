@@ -1,6 +1,6 @@
 # Changelog
 
-What changed in each release of the Ava booth kiosk. The version in `package.json` is the one source of truth; the running build shows it in the Terminal at startup, at `/api/version`, and on the admin page.
+What changed in each release of the Ava booth kiosk code. The build version lives in `package.json` and shows as "Build v0.1.0" in Terminal at startup, at `/api/version`, and on the admin page. It is separate from the demo versions (Version 1 human avatar, Version 2 robot scene), whose own edits are logged on the admin page's **Change log** tab.
 
 Versions follow [semantic versioning](https://semver.org/): while we are on 0.x, a **minor** bump (0.2.0) is a new feature or profile change worth noting at a show, and a **patch** bump (0.1.1) is a fix.
 
@@ -19,6 +19,8 @@ First tagged release: everything merged to `main` from the pilot PRs.
 - Image scene: a robot scene where the conversation types into speech bubbles instead of an avatar face (#9).
 - Admin page to switch Ava profiles and edit screen text live, with hardened sign-in (#10).
 - `demo-scene` profile next to the human-avatar `demo` profile (#11).
+- Demo versions on the admin page: the human avatar is Version 1 and the robot scene is Version 2.
+- A change log for each version on the admin page, with one-click rollback to any saved revision.
 - Version shown at startup, at `/api/version` (also `/api/health`), and on the admin page.
 
 ### Changed

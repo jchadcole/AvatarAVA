@@ -1,5 +1,7 @@
 {
   "id": "demo-scene",
+  "version": 2,
+  "versionName": "Robot scene",
   "eventName": "Demo Show",
   "company": "Genesys",
   "avatarName": "Ava",

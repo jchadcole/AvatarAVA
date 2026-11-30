@@ -67,7 +67,9 @@ export class ProfileStore {
    */
   preview(name: string, edit: ProfileEdit): { files: ProfileFiles; show: ShowConfig } {
     const current = this.read(name);
-    const knowledge = mergeKnowledge(current.knowledge, edit.knowledge ?? []);
+    const knowledge = edit.replaceKnowledge
+      ? mergeKnowledge([], edit.knowledge ?? [])
+      : mergeKnowledge(current.knowledge, edit.knowledge ?? []);
     const files: ProfileFiles = {
       show: edit.show ?? current.show,
       persona: edit.persona ?? current.persona,
@@ -81,6 +83,12 @@ export class ProfileStore {
     const dir = this.dir(name);
     if (edit.show !== undefined) writeAtomic(path.join(dir, "show.json"), `${JSON.stringify(edit.show, null, 2)}\n`);
     if (edit.persona !== undefined) writeAtomic(path.join(dir, "persona.md"), edit.persona);
+    if (edit.replaceKnowledge) {
+      const keep = new Set((edit.knowledge ?? []).map((file) => knowledgePath(file.name)));
+      for (const file of safeKnowledge(dir)) {
+        if (!keep.has(knowledgePath(file.name))) fs.rmSync(path.join(dir, knowledgePath(file.name)), { force: true });
+      }
+    }
     for (const file of edit.knowledge ?? []) {
       const target = path.join(dir, knowledgePath(file.name));
       fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -95,10 +103,95 @@ export class ProfileStore {
     }
     if (fs.existsSync(this.dir(name))) throw new ProfileError(`A profile named "${name}" already exists.`);
     this.mustExist(from);
-    fs.cpSync(this.dir(from), this.dir(name), { recursive: true });
+    // The new profile starts its own change log, so the copy leaves .history behind.
+    const source = this.dir(from);
+    fs.cpSync(source, this.dir(name), {
+      recursive: true,
+      filter: (file) => path.relative(source, file).split(path.sep)[0] !== HISTORY_DIR,
+    });
     const file = path.join(this.dir(name), "show.json");
     const show = JSON.parse(fs.readFileSync(file, "utf8"));
-    writeAtomic(file, `${JSON.stringify({ ...show, id: name }, null, 2)}\n`);
+    const version = Math.max(0, ...this.list().map((other) => versionOf(this, other))) + 1;
+    writeAtomic(file, `${JSON.stringify({ ...show, id: name, version }, null, 2)}\n`);
+    this.record(name, "created", `Copied from "${from}"`);
+  }
+
+  // ---- Change log -------------------------------------------------------
+  //
+  // Every save, rollback and copy keeps a full snapshot of the profile's
+  // editable files in shows/<name>/.history/, numbered 1, 2, 3... A rollback
+  // restores an old snapshot and records that as a new revision, so it can be
+  // undone the same way. Only the last HISTORY_LIMIT revisions are kept.
+
+  /** The change log, newest first, without the snapshots. Starts the log from the files on disk if it is empty. */
+  history(name: string): RevisionSummary[] {
+    this.ensureHistory(name);
+    return this.revisions(name)
+      .map((rev) => this.revision(name, rev))
+      .filter((entry): entry is Revision => entry !== null)
+      .map(({ files: _files, ...summary }) => summary)
+      .reverse();
+  }
+
+  /** One saved revision, snapshot and all. */
+  revision(name: string, rev: number): Revision | null {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(this.historyDir(name), revisionFile(rev)), "utf8")) as Revision;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Makes sure the files as they are now are in the log, so the first save can be rolled back. */
+  ensureHistory(name: string): void {
+    this.mustExist(name);
+    if (!this.revisions(name).length) this.record(name, "start", "As it was before the change log started");
+  }
+
+  /** Snapshots the profile as it is on disk now as the next revision. */
+  record(name: string, action: RevisionAction, note = ""): Revision {
+    const files = this.read(name);
+    const revs = this.revisions(name);
+    const last = revs.length ? this.revision(name, revs[revs.length - 1]) : null;
+    const rev = (revs[revs.length - 1] ?? 0) + 1;
+    const entry: Revision = {
+      rev,
+      savedAt: new Date().toISOString(),
+      action,
+      note: note.trim().slice(0, 500),
+      changes: last ? describeChanges(last.files, files) : [],
+      files,
+    };
+    fs.mkdirSync(this.historyDir(name), { recursive: true });
+    writeAtomic(path.join(this.historyDir(name), revisionFile(rev)), `${JSON.stringify(entry, null, 2)}\n`);
+    for (const old of [...revs, rev].slice(0, -HISTORY_LIMIT)) {
+      fs.rmSync(path.join(this.historyDir(name), revisionFile(old)), { force: true });
+    }
+    return entry;
+  }
+
+  /** The edit that puts the profile back the way it was at `rev`. */
+  rollbackEdit(name: string, rev: number): ProfileEdit {
+    const entry = this.revision(name, rev);
+    if (!entry) throw new ProfileError(`"${name}" has no revision ${rev} in its change log.`);
+    return { show: entry.files.show, persona: entry.files.persona, knowledge: entry.files.knowledge, replaceKnowledge: true };
+  }
+
+  private historyDir(name: string): string {
+    return path.join(this.dir(name), HISTORY_DIR);
+  }
+
+  private revisions(name: string): number[] {
+    try {
+      return fs
+        .readdirSync(this.historyDir(name))
+        .map((file) => /^(\d+)\.json$/.exec(file)?.[1])
+        .filter((rev): rev is string => rev !== undefined)
+        .map(Number)
+        .sort((a, b) => a - b);
+    } catch {
+      return [];
+    }
   }
 
   private mustExist(name: string): void {
@@ -118,6 +211,63 @@ export interface ProfileEdit {
   show?: unknown;
   persona?: string;
   knowledge?: KnowledgeFile[];
+  /** The knowledge listed is the whole set: other knowledge files are removed (used by rollback). */
+  replaceKnowledge?: boolean;
+}
+
+export type RevisionAction = "start" | "save" | "rollback" | "created";
+
+export interface RevisionSummary {
+  rev: number;
+  savedAt: string;
+  action: RevisionAction;
+  /** What the admin typed when saving, or what a rollback restored. */
+  note: string;
+  /** What changed since the revision before, e.g. "Screen headline", "Persona", "Knowledge: knowledge.md". */
+  changes: string[];
+}
+
+export interface Revision extends RevisionSummary {
+  files: ProfileFiles;
+}
+
+const HISTORY_DIR = ".history";
+export const HISTORY_LIMIT = 100;
+
+function revisionFile(rev: number): string {
+  return `${String(rev).padStart(4, "0")}.json`;
+}
+
+function versionOf(store: ProfileStore, name: string): number {
+  try {
+    const version = (store.read(name).show as { version?: unknown }).version;
+    return typeof version === "number" ? version : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** A short list of what differs between two snapshots, for the change log. */
+export function describeChanges(before: ProfileFiles, after: ProfileFiles): string[] {
+  const changes = changedPaths(before.show, after.show, "").map((p) => `show.json: ${p}`);
+  if (before.persona.trim() !== after.persona.trim()) changes.push("Persona");
+  const old = new Map(before.knowledge.map((file) => [file.name, file.text.trim()]));
+  const now = new Map(after.knowledge.map((file) => [file.name, file.text.trim()]));
+  for (const [file, text] of now) {
+    if (!old.has(file)) changes.push(`Knowledge: added ${file}`);
+    else if (old.get(file) !== text) changes.push(`Knowledge: ${file}`);
+  }
+  for (const file of old.keys()) if (!now.has(file)) changes.push(`Knowledge: removed ${file}`);
+  return changes;
+}
+
+function changedPaths(a: unknown, b: unknown, prefix: string): string[] {
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  if (isObject(a) && isObject(b)) {
+    const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])];
+    return keys.flatMap((key) => changedPaths(a[key], b[key], prefix ? `${prefix}.${key}` : key));
+  }
+  return JSON.stringify(a) === JSON.stringify(b) ? [] : [prefix || "show.json"];
 }
 
 /** A problem with what the admin asked for, worded for the admin page. */

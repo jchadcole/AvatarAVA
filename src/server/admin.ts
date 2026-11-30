@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import type { AdminAuth } from "./adminAuth.ts";
 import { ShowFile } from "./config.ts";
-import { ProfileError, type ProfileEdit, type ProfileStore } from "./profiles.ts";
+import { ProfileError, type ProfileEdit, type ProfileStore, type RevisionAction } from "./profiles.ts";
 
 /** What the admin API needs from the running kiosk server. */
 export interface AdminHost {
@@ -45,7 +45,14 @@ export function adminRouter(host: AdminHost, auth: AdminAuth): express.Router {
       active,
       profiles: host.store.list().map((name) => {
         const show = safeShow(host, name);
-        return { name, avatarName: show?.avatarName ?? "", eventName: show?.eventName ?? "", company: show?.company ?? "" };
+        return {
+          name,
+          avatarName: show?.avatarName ?? "",
+          eventName: show?.eventName ?? "",
+          company: show?.company ?? "",
+          version: typeof show?.version === "number" ? show.version : null,
+          versionName: typeof show?.versionName === "string" ? show.versionName : "",
+        };
       }),
       kiosks: host.kioskCount(),
       overrides: host.overrides(),
@@ -64,13 +71,33 @@ export function adminRouter(host: AdminHost, auth: AdminAuth): express.Router {
   router.put("/profiles/:name", (req, res) => {
     const name = String(req.params.name);
     const edit = toEdit(req.body);
+    const note = typeof req.body?.note === "string" ? req.body.note : "";
+    res.json(apply(name, edit, "save", note));
+  });
+
+  router.get("/profiles/:name/history", (req, res) => {
+    res.json({ entries: host.store.history(String(req.params.name)) });
+  });
+
+  // One-click rollback: puts the profile back the way it was at that revision, as a new revision.
+  router.post("/profiles/:name/history/:rev/rollback", (req, res) => {
+    const name = String(req.params.name);
+    const rev = Number(req.params.rev);
+    if (!Number.isInteger(rev) || rev < 1) throw new ProfileError("That is not a revision number.");
+    res.json(apply(name, host.store.rollbackEdit(name, rev), "rollback", `Rolled back to revision ${rev}`));
+  });
+
+  /** Checks, writes and records an edit, and puts it on the kiosks if the profile is live. */
+  function apply(name: string, edit: ProfileEdit, action: RevisionAction, note: string) {
     host.store.preview(name, edit);
     const isActive = name === host.active();
     if (isActive) host.check(name, edit);
+    host.store.ensureHistory(name);
     host.store.write(name, edit);
+    const entry = host.store.record(name, action, note);
     if (isActive) host.reload();
-    res.json({ ok: true, live: isActive });
-  });
+    return { ok: true, live: isActive, rev: entry.rev };
+  }
 
   router.post("/profiles", (req, res) => {
     const name = String(req.body?.name ?? "").trim();
@@ -124,9 +151,9 @@ function toEdit(body: unknown): ProfileEdit {
   return edit;
 }
 
-function safeShow(host: AdminHost, name: string): Record<string, string> | null {
+function safeShow(host: AdminHost, name: string): Record<string, unknown> | null {
   try {
-    return host.store.read(name).show as Record<string, string>;
+    return host.store.read(name).show as Record<string, unknown>;
   } catch {
     return null;
   }

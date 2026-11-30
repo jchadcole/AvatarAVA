@@ -128,7 +128,8 @@ const TABS: { id: string; label: string; intro?: string; fields?: Field[] }[] = 
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-let password = sessionStorage.getItem("ava-admin") ?? "";
+/** Sent back on every change; the session itself is an HttpOnly cookie the page never sees. */
+let csrfToken = "";
 let state: State | null = null;
 /** The profile as loaded, and the working copy being edited. */
 let loaded: Profile | null = null;
@@ -143,11 +144,19 @@ class AuthError extends Error {}
 async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api/admin${url}`, {
     method,
-    headers: { Authorization: `Bearer ${password}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    headers: {
+      ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
+    credentials: "same-origin",
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string };
-  if (res.status === 401) throw new AuthError(data.error ?? "Wrong admin password.");
+  if (res.status === 401 && !url.startsWith("/login")) {
+    csrfToken = "";
+    showLogin(data.error);
+    throw new AuthError(data.error ?? "Sign in again.");
+  }
   if (!res.ok) throw new Error(data.error ?? `${method} ${url} answered ${res.status}`);
   return data as T;
 }
@@ -156,25 +165,28 @@ async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
 
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  password = $<HTMLInputElement>("password").value;
+  const field = $<HTMLInputElement>("password");
   $("login-error").textContent = "";
   try {
+    ({ csrfToken } = await api<{ csrfToken: string }>("POST", "/login", { password: field.value }));
+    field.value = "";
     await start();
-    sessionStorage.setItem("ava-admin", password);
   } catch (err) {
     $("login-error").textContent = (err as Error).message;
   }
 });
 
-$("sign-out").addEventListener("click", () => {
-  sessionStorage.removeItem("ava-admin");
-  password = "";
+$("sign-out").addEventListener("click", async () => {
+  if (dirty() && !confirm("Discard your unsaved changes?")) return;
+  await api("POST", "/logout").catch(() => {});
+  csrfToken = "";
   showLogin();
 });
 
-function showLogin(): void {
+function showLogin(reason?: string): void {
   $("app").hidden = true;
   $("login").hidden = false;
+  $("login-error").textContent = reason ?? "";
   $<HTMLInputElement>("password").focus();
 }
 
@@ -339,7 +351,7 @@ $("save").addEventListener("click", async () => {
       "ok",
     );
   } catch (err) {
-    if (err instanceof AuthError) return showLogin();
+    if (err instanceof AuthError) return;
     setStatus((err as Error).message, "error");
     button.disabled = false;
   }
@@ -576,12 +588,15 @@ function applyJsonPane(): boolean {
 
 // ---- Start --------------------------------------------------------------
 
-if (password) {
-  start().catch((err) => {
-    if (!(err instanceof AuthError)) console.error(err);
-    showLogin();
-  });
-} else showLogin();
+// Still signed in from before a reload? The cookie says so; fetch this session's CSRF token.
+fetch("/api/admin/session", { credentials: "same-origin" })
+  .then(async (res) => {
+    const data = (await res.json().catch(() => ({}))) as { csrfToken?: string; error?: string };
+    if (!res.ok || !data.csrfToken) return showLogin(res.status === 503 ? data.error : undefined);
+    csrfToken = data.csrfToken;
+    await start();
+  })
+  .catch(() => showLogin());
 
 // Keep the kiosk count and live profile fresh (another admin may switch it).
 setInterval(() => {

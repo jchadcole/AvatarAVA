@@ -65,14 +65,19 @@ The source match is a word-overlap estimate of which file an answer drew on, not
 
 ## Admin page: switch Ava profiles and edit screen text live
 
-Set `ADMIN_PASSWORD` in `.env`, start the server, and open `http://localhost:3000/admin` (from a phone or laptop on the same network, use the kiosk PC's address). Sign in with that password.
+Turn it on with a strong admin password kept in 1Password, the same way as the API keys:
+
+1. In 1Password, create a **Password** item named `Ava admin` and let it generate the password (24+ characters, letters, digits and symbols).
+2. In `.env`, point to it instead of typing the password: `ADMIN_PASSWORD=op://<your vault>/Ava admin/password` (right-click the field in 1Password, **Copy Secret Reference**).
+3. Start with `op run --env-file=.env -- npm start`. Terminal says `Admin page on http://localhost:3000/admin`. If it says `Admin page off`, the line after it explains why.
+4. Open `http://localhost:3000/admin` (from another device on the booth network, use the kiosk computer's address) and sign in; 1Password can fill it in.
 
 - **Profiles.** Each folder in `shows/` is one Ava profile: her persona, knowledge, face, voice, brain and screen text. The sidebar lists them; one is **Live**. **New profile** copies an existing one (persona, knowledge, logo and all) so you can make, say, a CDC-show Ava next to the Genesys one. **Make active** switches every kiosk to the profile you are looking at. The pick is saved in `shows/.active`, so it survives a restart; delete that file to go back to `SHOW` in `.env`.
 - **Editing.** Tabs cover the screen text (headline, subtitle, start screen, transcript names, tap-to-ask buttons, image-scene bubble headings), the look (colors, logo, layout), who Ava is (name, greeting, face, avatar IDs, voices, brain), the fixed spoken lines, the persona prompt, the knowledge files, and the whole `show.json` for everything else. **Save** checks the profile first and refuses anything the kiosk could not load, naming the problem.
 - **Live updates.** Saving the live profile, or making another one live, pushes the change to every open kiosk page over its existing connection; nothing restarts or reloads. Text and colors change on screen at once. A kiosk with a visitor keeps its current face, voice and brain until the visitor leaves, then switches; a kiosk with nobody at it switches straight away. Hand edits to the live profile's files are picked up the same way within about two seconds.
 - **What stays fixed.** The guardrail layers run the same for every profile. `.env` settings such as `AVA_RENDERER`, `LIVEAVATAR_AVATAR_ID` or `AVA_BRAIN` still win over a profile's own; the admin page lists any that are set. API keys stay in `.env` and are never shown on the page.
 
-Without `ADMIN_PASSWORD` the admin page is off. The password is a shared secret sent with each request, so use the admin page on the booth's own network, not over the open internet without HTTPS.
+**Security.** The admin page stays off unless `ADMIN_PASSWORD` is set and strong: at least 16 characters with three of lowercase, uppercase, digits and symbols (or 24+ characters), not built on a common word, and not an `op://` reference left unfilled because the server was started without `op run`. Signing in starts a session held in an `HttpOnly`, `SameSite=Strict` cookie (also `Secure` when served over HTTPS); the page never stores the password. Every change also needs a per-session CSRF token and must come from the admin page's own origin. Sessions end after 30 minutes idle, 8 hours in all, on **Sign out**, or when the server restarts. Five wrong passwords lock that address out for a minute, doubling with each further miss up to an hour, and 50 misses within an hour from anywhere pause all sign-ins for 15 minutes; lockouts are logged in Terminal. The password is checked in constant time. The kiosk serves plain HTTP, so use the admin page on the booth's own network (or put HTTPS in front of it); don't expose port 3000 to the internet.
 
 ## Per-show content
 

@@ -1,5 +1,5 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
+import type { AdminAuth } from "./adminAuth.ts";
 import { ShowFile } from "./config.ts";
 import { ProfileError, type ProfileEdit, type ProfileStore } from "./profiles.ts";
 
@@ -23,13 +23,21 @@ export interface AdminHost {
 }
 
 /**
- * The admin API under /api/admin. Every call needs the shared ADMIN_PASSWORD as
- * a bearer token; with no ADMIN_PASSWORD set, the admin page is turned off.
+ * The admin API under /api/admin. Signing in with ADMIN_PASSWORD starts a
+ * session (see AdminAuth); every other call needs it. With no strong
+ * ADMIN_PASSWORD set, the admin page is turned off.
  */
-export function adminRouter(host: AdminHost, password: string | undefined): express.Router {
+export function adminRouter(host: AdminHost, auth: AdminAuth): express.Router {
   const router = express.Router();
+  router.use((_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
   router.use(express.json({ limit: "5mb" }));
-  router.use(requirePassword(password));
+  router.post("/login", auth.login);
+  router.post("/logout", auth.logout);
+  router.get("/session", auth.session);
+  router.use(auth.require);
 
   router.get("/state", (_req, res) => {
     const active = host.active();
@@ -122,38 +130,4 @@ function safeShow(host: AdminHost, name: string): Record<string, string> | null 
   } catch {
     return null;
   }
-}
-
-/** Failed tries per address in the current minute, to slow down password guessing. */
-const failures = new Map<string, { count: number; since: number }>();
-const MAX_FAILURES_PER_MINUTE = 10;
-
-function requirePassword(password: string | undefined) {
-  const expected = password ? digest(password) : null;
-  return (req: Request, res: Response, next: NextFunction) => {
-    if (!expected) {
-      res.status(503).json({ error: "The admin page is off. Set ADMIN_PASSWORD in .env and restart the kiosk server." });
-      return;
-    }
-    const address = req.ip ?? "unknown";
-    const now = Date.now();
-    const record = failures.get(address);
-    if (record && now - record.since < 60_000 && record.count >= MAX_FAILURES_PER_MINUTE) {
-      res.status(429).json({ error: "Too many wrong passwords. Wait a minute and try again." });
-      return;
-    }
-    const given = /^Bearer (.+)$/.exec(req.get("authorization") ?? "")?.[1] ?? "";
-    if (given && timingSafeEqual(digest(given), expected)) {
-      failures.delete(address);
-      next();
-      return;
-    }
-    if (!record || now - record.since >= 60_000) failures.set(address, { count: 1, since: now });
-    else record.count++;
-    res.status(401).json({ error: "Wrong admin password." });
-  };
-}
-
-function digest(text: string): Buffer {
-  return createHash("sha256").update(text).digest();
 }

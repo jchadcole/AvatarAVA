@@ -7,6 +7,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import express from "express";
 import { WebSocketServer, type WebSocket } from "ws";
 import { adminRouter, StartError } from "./admin.ts";
+import { AdminAuth } from "./adminAuth.ts";
 import { ProfileStore } from "./profiles.ts";
 import { ClaudeBrain, type Brain } from "./brain.ts";
 import { loadShow, pickGenesys, pickRenderer, readEnv, type Renderer, type ShowConfig } from "./config.ts";
@@ -168,9 +169,16 @@ announce(current);
 
 const app = express();
 app.use(express.json());
+app.get(["/admin", "/admin.html"], (_req, res) => {
+  // No framing (clickjacking), no inline or outside scripts, no caching of the page.
+  res.setHeader("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Cache-Control", "no-store");
+  res.sendFile(path.join(root, "public", "admin.html"));
+});
 app.use(express.static(path.join(root, "public")));
 app.use("/show-assets", (req, res, next) => current.assets(req, res, next));
-app.get("/admin", (_req, res) => res.sendFile(path.join(root, "public", "admin.html")));
 
 app.get("/api/show", (_req, res) => {
   const { show, genesys, renderer, avatarId, sandbox, prewarm, voiceName } = current;
@@ -424,6 +432,7 @@ function envOverrides(): string[] {
   return overrides;
 }
 
+const adminAuth = new AdminAuth(process.env.ADMIN_PASSWORD || undefined);
 app.use(
   "/api/admin",
   adminRouter(
@@ -449,7 +458,7 @@ app.use(
         brain: current.genesys ? `Genesys AVA (${current.genesys.region}), Claude as backup` : `Claude ${env.claudeModel}`,
       }),
     },
-    process.env.ADMIN_PASSWORD || undefined,
+    adminAuth,
   ),
 );
 
@@ -457,8 +466,8 @@ server.listen(env.port, () => {
   console.log(`${current.show.avatarName} kiosk for ${current.show.eventName} on http://localhost:${env.port}`);
   console.log(`Backstage screen on http://localhost:${env.port}/backstage.html`);
   console.log(
-    process.env.ADMIN_PASSWORD
-      ? `Admin page on http://localhost:${env.port}/admin (profile "${current.name}" active)`
-      : "Admin page off: set ADMIN_PASSWORD in .env to switch Ava profiles and edit screen text live.",
+    adminAuth.offReason
+      ? `Admin page off. ${adminAuth.offReason}`
+      : `Admin page on http://localhost:${env.port}/admin (profile "${current.name}" active)`,
   );
 });

@@ -617,3 +617,9 @@ body.scene-mode #suggestions button {
 .bubble-title[hidden] {
   display: none;
 }
+
+#attract-sub[hidden],
+#scene-wave[hidden],
+#scene-mouth[hidden] {
+  display: none;
+}

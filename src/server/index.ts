@@ -1,13 +1,17 @@
 import "dotenv/config";
+import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import express from "express";
-import { WebSocketServer } from "ws";
+import { WebSocketServer, type WebSocket } from "ws";
+import { adminRouter, StartError } from "./admin.ts";
+import { AdminAuth } from "./adminAuth.ts";
+import { ProfileStore } from "./profiles.ts";
 import { ClaudeBrain, type Brain } from "./brain.ts";
-import { loadScreen, loadShow, pickGenesys, pickRenderer, readEnv } from "./config.ts";
-import { Conversation, warmLines, type ServerMessage } from "./conversation.ts";
+import { loadShow, pickGenesys, pickRenderer, readEnv, type Renderer, type ShowConfig } from "./config.ts";
+import { Conversation, warmLines } from "./conversation.ts";
 import { FallbackBrain, GenesysBrain, webMessagingUrl } from "./genesys.ts";
 import { InputClassifier } from "./guardrails.ts";
 import { InsightHub } from "./insights.ts";
@@ -15,94 +19,174 @@ import { createAnamSessionToken } from "./anam.ts";
 import { createLiteSessionToken } from "./liveavatar.ts";
 import { SourceMatcher } from "./sources.ts";
 import { TranscriptLog } from "./transcriptLog.ts";
-import { DeepgramStt, DeepgramTts, ElevenLabsTts, elevenLabsPlanCheck, FallbackTts, type Tts } from "./voice.ts";
+import { DeepgramStt, DeepgramTts, ElevenLabsTts, elevenLabsPlanCheck, FallbackTts, type Stt, type Tts } from "./voice.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const env = readEnv();
-const show = loadShow(path.join(root, "shows"), env.showName);
+const showsDir = path.join(root, "shows");
+const store = new ProfileStore(showsDir);
 
 if (!env.deepgramApiKey) throw new Error("DEEPGRAM_API_KEY is required for speech-to-text and text-to-speech.");
-const { renderer, avatarId } = pickRenderer(env, show);
-/** LiveAvatar's sandbox and prewarm settings only apply to the LiveAvatar face. */
-const sandbox = renderer === "liveavatar" && env.liveAvatarSandbox;
-const prewarm = renderer === "liveavatar" && env.liveAvatarPrewarm;
 
 // AVA_ANTHROPIC_API_KEY works where the host reserves ANTHROPIC_API_KEY for itself
 // (Claude cloud environments do); otherwise the SDK reads ANTHROPIC_API_KEY.
 const client = new Anthropic({ apiKey: process.env.AVA_ANTHROPIC_API_KEY || undefined });
-const claude = new ClaudeBrain(client, env.claudeModel, env.claudeEffort, show);
-const genesys = pickGenesys(env, show);
-/** Claude is shared by every kiosk; a Genesys AVA keeps one chat per kiosk, so each kiosk gets its own. */
-const makeBrain = (): Brain =>
-  genesys
-    ? new FallbackBrain(
-        new GenesysBrain({ ...genesys, origin: genesys.origin || undefined }),
-        claude,
-        "Claude",
-      )
-    : claude;
-console.log(
-  genesys
-    ? `BRAIN: Genesys AVA via ${webMessagingUrl(genesys.region, genesys.deploymentId)}, Claude answers if it fails or takes over ${genesys.replyTimeoutMs} ms.`
-    : `BRAIN: Claude ${env.claudeModel}, not the Genesys AVA. shows/${env.showName}/show.json has "brain": "${show.brain}"${env.brain ? ` and .env has AVA_BRAIN=${env.brain}` : ""}; set it to "genesys" and restart to use the AVA.`,
-);
-const classifier = new InputClassifier(
-  client,
-  env.classifierModel,
-  show.about || `${show.company}: its company, products, demos and the event`,
-);
-const deepgramVoice = env.deepgramTtsModel || show.voice;
-const elevenLabsVoice = env.elevenLabsVoiceId || show.elevenLabsVoiceId;
-const deepgramTts = new DeepgramTts(env.deepgramApiKey, deepgramVoice);
-const fallbackTts = env.elevenLabsApiKey
-  ? new FallbackTts(new ElevenLabsTts(env.elevenLabsApiKey, elevenLabsVoice, env.elevenLabsModel), deepgramTts, {
-      primaryName: "ElevenLabs",
-      backupName: "Deepgram",
-    })
-  : null;
-const tts: Tts = fallbackTts ?? deepgramTts;
-const voiceName = fallbackTts
-  ? `ElevenLabs ${elevenLabsVoice} (${env.elevenLabsModel}), Deepgram ${deepgramVoice} as backup`
-  : `Deepgram ${deepgramVoice} only (no ELEVENLABS_API_KEY)`;
 if (env.elevenLabsApiKey) {
   void elevenLabsPlanCheck(env.elevenLabsApiKey).then(({ ok, message }) => (ok ? console.log(message) : console.warn(message)));
 }
-const stt = new DeepgramStt(env.deepgramApiKey, env.deepgramSttModel, show.language);
+const stt = new DeepgramStt(env.deepgramApiKey, env.deepgramSttModel, "en");
 const log = new TranscriptLog(path.resolve(root, env.logDir));
 const insights = new InsightHub();
-const sources = new SourceMatcher(show.knowledgeFiles);
-const lineAudio = new Map<string, Promise<Buffer>>();
-void warmLines(show, tts, lineAudio).then(async () => {
-  // Startup voice check: the greeting was just voiced, so say plainly which voice did it.
-  const greeting = await lineAudio.get(show.greeting)?.catch(() => undefined);
-  if (!fallbackTts) {
-    console.log(`VOICE CHECK: Deepgram ${deepgramVoice}. Add ELEVENLABS_API_KEY to .env for the ElevenLabs voice.`);
-  } else if (greeting && fallbackTts.voiceOf(greeting) === "ElevenLabs") {
-    console.log(`VOICE CHECK: ElevenLabs is working (voice ${elevenLabsVoice}, ${env.elevenLabsModel}).`);
-  } else {
-    console.warn(
-      `VOICE CHECK FAILED: ElevenLabs did not voice the greeting, so you will hear the Deepgram backup. Reason: ${fallbackTts.lastError ?? "unknown"}`,
-    );
+/** A voice and the fixed lines it has already said, kept across profile switches. */
+interface Voice {
+  tts: Tts;
+  fallbackTts: FallbackTts | null;
+  lineAudio: Map<string, Promise<Buffer>>;
+}
+const voices = new Map<string, Voice>();
+
+function voiceFor(deepgramVoice: string, elevenLabsVoice: string): Voice {
+  const key = env.elevenLabsApiKey ? `${elevenLabsVoice}|${env.elevenLabsModel}|${deepgramVoice}` : deepgramVoice;
+  let voice = voices.get(key);
+  if (!voice) {
+    const deepgramTts = new DeepgramTts(env.deepgramApiKey!, deepgramVoice);
+    const fallbackTts = env.elevenLabsApiKey
+      ? new FallbackTts(new ElevenLabsTts(env.elevenLabsApiKey, elevenLabsVoice, env.elevenLabsModel), deepgramTts, {
+          primaryName: "ElevenLabs",
+          backupName: "Deepgram",
+        })
+      : null;
+    voice = { tts: fallbackTts ?? deepgramTts, fallbackTts, lineAudio: new Map() };
+    voices.set(key, voice);
   }
-});
+  return voice;
+}
+
+/** Everything built from one Ava profile. Switching profiles builds a new one and swaps it in. */
+interface Runtime {
+  name: string;
+  show: ShowConfig;
+  renderer: Renderer;
+  avatarId: string;
+  sandbox: boolean;
+  prewarm: boolean;
+  genesys: ShowConfig["genesys"] | null;
+  makeBrain(): Brain;
+  classifier: InputClassifier;
+  tts: Tts;
+  fallbackTts: FallbackTts | null;
+  stt: Stt;
+  voiceName: string;
+  deepgramVoice: string;
+  elevenLabsVoice: string;
+  sources: SourceMatcher;
+  lineAudio: Map<string, Promise<Buffer>>;
+  assets: express.Handler;
+}
+
+/** Builds a profile's face, voice and brain. Throws (with a reason for the admin page) if it cannot start. */
+function buildRuntime(name: string, show: ShowConfig): Runtime {
+  let picked: { renderer: Renderer; avatarId: string };
+  let genesys: ShowConfig["genesys"] | null;
+  try {
+    picked = pickRenderer(env, show);
+    genesys = pickGenesys(env, show);
+  } catch (err) {
+    throw new StartError(`Profile "${name}" cannot start: ${(err as Error).message}`);
+  }
+  const { renderer, avatarId } = picked;
+  const claude = new ClaudeBrain(client, env.claudeModel, env.claudeEffort, show);
+  /** Claude is shared by every kiosk; a Genesys AVA keeps one chat per kiosk, so each kiosk gets its own. */
+  const makeBrain = (): Brain =>
+    genesys
+      ? new FallbackBrain(new GenesysBrain({ ...genesys, origin: genesys.origin || undefined }), claude, "Claude")
+      : claude;
+  const deepgramVoice = env.deepgramTtsModel || show.voice;
+  const elevenLabsVoice = env.elevenLabsVoiceId || show.elevenLabsVoiceId;
+  const { tts, fallbackTts, lineAudio } = voiceFor(deepgramVoice, elevenLabsVoice);
+  return {
+    name,
+    show,
+    renderer,
+    avatarId,
+    /** LiveAvatar's sandbox and prewarm settings only apply to the LiveAvatar face. */
+    sandbox: renderer === "liveavatar" && env.liveAvatarSandbox,
+    prewarm: renderer === "liveavatar" && env.liveAvatarPrewarm,
+    genesys,
+    makeBrain,
+    classifier: new InputClassifier(client, env.classifierModel, show.about || `${show.company}: its company, products, demos and the event`),
+    tts,
+    fallbackTts,
+    stt: show.language === "en" ? stt : new DeepgramStt(env.deepgramApiKey!, env.deepgramSttModel, show.language),
+    voiceName: fallbackTts
+      ? `ElevenLabs ${elevenLabsVoice} (${env.elevenLabsModel}), Deepgram ${deepgramVoice} as backup`
+      : `Deepgram ${deepgramVoice} only (no ELEVENLABS_API_KEY)`,
+    deepgramVoice,
+    elevenLabsVoice,
+    sources: new SourceMatcher(show.knowledgeFiles),
+    lineAudio,
+    // Logos and other images for the kiosk header live in shows/<profile>/assets/.
+    assets: express.static(path.join(store.dir(name), "assets")),
+  };
+}
+
+/** Says in Terminal what the profile runs on, and voices its fixed lines ahead of the first visitor. */
+function announce(rt: Runtime): void {
+  const { show } = rt;
+  console.log(
+    rt.genesys
+      ? `BRAIN: Genesys AVA via ${webMessagingUrl(rt.genesys.region, rt.genesys.deploymentId)}, Claude answers if it fails or takes over ${rt.genesys.replyTimeoutMs} ms.`
+      : `BRAIN: Claude ${env.claudeModel}, not the Genesys AVA. shows/${rt.name}/show.json has "brain": "${show.brain}"${env.brain ? ` and .env has AVA_BRAIN=${env.brain}` : ""}; set it to "genesys" to use the AVA.`,
+  );
+  const face =
+    rt.renderer === "image"
+      ? "FACE: none, image scene with the conversation typing into its speech bubbles (no avatar service used)"
+      : rt.renderer === "anam"
+        ? `FACE: Anam (audio passthrough), avatar ${rt.avatarId}`
+        : `FACE: LiveAvatar ${env.liveAvatarSandbox ? "SANDBOX (free, ~1 minute sessions)" : "LIVE"} mode, avatar ${rt.avatarId}${rt.prewarm ? ", kept warm between visits" : ""}`;
+  console.log(`${face}, voice ${rt.voiceName}, model ${env.claudeModel}`);
+  void warmLines(show, rt.tts, rt.lineAudio).then(async () => {
+    // Voice check: the greeting was just voiced, so say plainly which voice did it.
+    const greeting = await rt.lineAudio.get(show.greeting)?.catch(() => undefined);
+    if (!rt.fallbackTts) {
+      console.log(`VOICE CHECK: Deepgram ${rt.deepgramVoice}. Add ELEVENLABS_API_KEY to .env for the ElevenLabs voice.`);
+    } else if (greeting && rt.fallbackTts.voiceOf(greeting) === "ElevenLabs") {
+      console.log(`VOICE CHECK: ElevenLabs is working (voice ${rt.elevenLabsVoice}, ${env.elevenLabsModel}).`);
+    } else {
+      console.warn(
+        `VOICE CHECK FAILED: ElevenLabs did not voice the greeting, so you will hear the Deepgram backup. Reason: ${rt.fallbackTts.lastError ?? "unknown"}`,
+      );
+    }
+  });
+}
+
+const startName = store.active(env.showName);
+if (startName !== env.showName) {
+  console.log(`PROFILE: ${startName}, picked on the admin page (SHOW=${env.showName} in .env is used once shows/.active is deleted).`);
+}
+let current = buildRuntime(startName, loadShow(showsDir, startName));
+announce(current);
 
 const app = express();
 app.use(express.json());
+app.get(["/admin", "/admin.html"], (_req, res) => {
+  // No framing (clickjacking), no inline or outside scripts, no caching of the page.
+  res.setHeader("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Cache-Control", "no-store");
+  res.sendFile(path.join(root, "public", "admin.html"));
+});
 app.use(express.static(path.join(root, "public")));
-// Logos and other images for the kiosk header live in shows/<show>/assets/.
-app.use("/show-assets", express.static(path.join(root, "shows", env.showName, "assets")));
-
-/** Last screen settings that loaded cleanly; a typo in show.json keeps these. */
-let screen = show.screen;
+app.use("/show-assets", (req, res, next) => current.assets(req, res, next));
 
 app.get("/api/show", (_req, res) => {
-  // Re-read the screen settings on every page load, so header and name edits need no restart.
-  try {
-    screen = loadScreen(path.join(root, "shows"), env.showName);
-  } catch (err) {
-    console.warn(`SCREEN: could not read the "screen" settings in shows/${env.showName}/show.json, keeping the last good ones. ${(err as Error).message}`);
-  }
+  const { show, genesys, renderer, avatarId, sandbox, prewarm, voiceName } = current;
+  const screen = show.screen;
   res.json({
+    profile: current.name,
+    /** Changes when the kiosk must open a new face session (another face or avatar). */
+    faceKey: `${renderer}:${avatarId}`,
     company: show.company,
     avatarName: show.avatarName,
     eventName: show.eventName,
@@ -137,6 +221,7 @@ app.post("/api/kiosk-error", (req, res) => {
 app.post("/api/session", async (_req, res) => {
   try {
     // The image scene has no face to start: the browser plays the voice itself.
+    const { renderer, avatarId } = current;
     if (renderer === "image") {
       res.json({ renderer, sessionToken: "" });
       return;
@@ -152,7 +237,7 @@ app.post("/api/session", async (_req, res) => {
           });
     res.json({ renderer, sessionToken });
   } catch (err) {
-    console.error(`FACE ERROR: could not get a ${renderer} session. ${(err as Error).message}`);
+    console.error(`FACE ERROR: could not get a ${current.renderer} session. ${(err as Error).message}`);
     res.status(502).json({ error: "Could not start the avatar session.", detail: (err as Error).message });
   }
 });
@@ -188,25 +273,68 @@ type ClientMessage =
   | { type: "ask"; text: string }
   | { type: "staff_reset" };
 
-wss.on("connection", (socket) => {
-  const send = (message: ServerMessage) => {
-    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
-  };
-  const conversation = new Conversation({
-    show,
-    brain: makeBrain(),
-    classifier,
-    tts,
-    stt,
+/** One kiosk page and its conversation, which moves to a new profile between visits. */
+interface Kiosk {
+  socket: WebSocket;
+  conversation: Conversation;
+  runtime: Runtime;
+  /** A visitor is at the kiosk: keep their profile until they leave. */
+  inVisit: boolean;
+}
+const kiosks = new Set<Kiosk>();
+
+function newConversation(kiosk: Kiosk, rt: Runtime): Conversation {
+  return new Conversation({
+    show: rt.show,
+    brain: rt.makeBrain(),
+    classifier: rt.classifier,
+    tts: rt.tts,
+    stt: rt.stt,
     log,
-    send,
+    send: (message) => {
+      if (kiosk.socket.readyState === kiosk.socket.OPEN) kiosk.socket.send(JSON.stringify(message));
+      if (message.type === "end_visit") {
+        kiosk.inVisit = false;
+        // After endVisit returns, so the old conversation finishes first.
+        queueMicrotask(() => catchUp(kiosk));
+      }
+    },
     kioskId: env.kioskId,
-    lineAudio,
+    lineAudio: rt.lineAudio,
     insight: (insight) => insights.publish(insight),
-    sources,
+    sources: rt.sources,
   });
+}
+
+/** Moves an idle kiosk onto the current profile. A kiosk mid-visit moves when its visit ends. */
+function catchUp(kiosk: Kiosk): void {
+  if (kiosk.inVisit || kiosk.runtime === current || !kiosks.has(kiosk)) return;
+  kiosk.conversation.dispose();
+  kiosk.runtime = current;
+  kiosk.conversation = newConversation(kiosk, current);
+}
+
+/** Swaps in a new profile and tells every kiosk page to fetch its new screen text. */
+function goLive(rt: Runtime): void {
+  const previous = current;
+  current = rt;
+  console.log(
+    previous.name === rt.name ? `PROFILE: "${rt.name}" was edited on the admin page; kiosks updated.` : `PROFILE: switched from "${previous.name}" to "${rt.name}".`,
+  );
+  announce(rt);
+  for (const kiosk of kiosks) {
+    catchUp(kiosk);
+    if (kiosk.socket.readyState === kiosk.socket.OPEN) kiosk.socket.send(JSON.stringify({ type: "config", profile: rt.name }));
+  }
+}
+
+wss.on("connection", (socket) => {
+  const kiosk = { socket, runtime: current, inVisit: false } as Kiosk;
+  kiosk.conversation = newConversation(kiosk, current);
+  kiosks.add(kiosk);
 
   socket.on("message", (data, isBinary) => {
+    const conversation = kiosk.conversation;
     if (isBinary) {
       conversation.pushAudio(data as Buffer);
       return;
@@ -219,13 +347,20 @@ wss.on("connection", (socket) => {
     }
     switch (message.type) {
       case "visit_starting":
-        conversation.prepareVisit();
+        // A new visitor always gets the latest profile.
+        if (!kiosk.inVisit) catchUp(kiosk);
+        kiosk.inVisit = true;
+        kiosk.conversation.prepareVisit();
         break;
       case "visit_cancelled":
         conversation.cancelVisit();
+        kiosk.inVisit = false;
+        catchUp(kiosk);
         break;
       case "start_visit":
-        void conversation.greet(typeof message.faceMs === "number" ? message.faceMs : undefined);
+        if (!kiosk.inVisit) catchUp(kiosk);
+        kiosk.inVisit = true;
+        void kiosk.conversation.greet(typeof message.faceMs === "number" ? message.faceMs : undefined);
         break;
       case "ptt_start":
         conversation.startListening();
@@ -241,17 +376,98 @@ wss.on("connection", (socket) => {
         break;
     }
   });
-  socket.on("close", () => conversation.dispose());
+  socket.on("close", () => {
+    kiosks.delete(kiosk);
+    kiosk.conversation.dispose();
+  });
 });
 
+/**
+ * Hand edits to the active profile's files (show.json, persona.md, knowledge)
+ * go live too: the files are checked every couple of seconds. A file with a
+ * mistake is reported here and the kiosks keep the last good settings.
+ */
+function profileStamp(name: string): string {
+  const dir = store.dir(name);
+  const files = ["show.json", "persona.md", "knowledge.md"].map((file) => path.join(dir, file));
+  try {
+    for (const file of fs.readdirSync(path.join(dir, "knowledge"))) files.push(path.join(dir, "knowledge", file));
+  } catch {
+    // no knowledge folder
+  }
+  return files.map((file) => `${file}:${fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0}`).join("|");
+}
+let seenStamp = { name: current.name, stamp: profileStamp(current.name) };
+function reloadActive(): void {
+  goLive(buildRuntime(current.name, loadShow(showsDir, current.name)));
+  seenStamp = { name: current.name, stamp: profileStamp(current.name) };
+}
+setInterval(() => {
+  const stamp = profileStamp(current.name);
+  if (seenStamp.name !== current.name) seenStamp = { name: current.name, stamp };
+  if (stamp === seenStamp.stamp) return;
+  seenStamp.stamp = stamp;
+  try {
+    reloadActive();
+  } catch (err) {
+    console.warn(`PROFILE: shows/${current.name} changed but has a problem, so the kiosks keep the last good settings. ${(err as Error).message}`);
+  }
+}, 2000).unref();
+
+/** .env settings that override a profile's own; shown on the admin page so a switch isn't a surprise. */
+function envOverrides(): string[] {
+  const names = [
+    "AVA_RENDERER",
+    "LIVEAVATAR_AVATAR_ID",
+    "ANAM_AVATAR_ID",
+    "DEEPGRAM_TTS_MODEL",
+    "ELEVENLABS_VOICE_ID",
+    "AVA_BRAIN",
+    "GENESYS_REGION",
+    "GENESYS_DEPLOYMENT_ID",
+    "GENESYS_ORIGIN",
+  ];
+  const overrides = names.filter((name) => process.env[name]).map((name) => `${name}=${process.env[name]}`);
+  if (env.liveAvatarSandbox && current.renderer === "liveavatar") overrides.push("LIVEAVATAR_SANDBOX=true (LiveAvatar faces use the sandbox avatar)");
+  return overrides;
+}
+
+const adminAuth = new AdminAuth(process.env.ADMIN_PASSWORD || undefined);
+app.use(
+  "/api/admin",
+  adminRouter(
+    {
+      store,
+      active: () => current.name,
+      activate: (name) => {
+        const show = store.preview(name, {}).show;
+        const rt = buildRuntime(name, show);
+        store.setActive(name);
+        goLive(rt);
+        seenStamp = { name, stamp: profileStamp(name) };
+      },
+      check: (name, edit) => {
+        buildRuntime(name, store.preview(name, edit).show);
+      },
+      reload: reloadActive,
+      kioskCount: () => kiosks.size,
+      overrides: envOverrides,
+      summary: () => ({
+        face: current.renderer === "image" ? "Image scene (no face)" : `${current.renderer} ${current.avatarId}`,
+        voice: current.voiceName,
+        brain: current.genesys ? `Genesys AVA (${current.genesys.region}), Claude as backup` : `Claude ${env.claudeModel}`,
+      }),
+    },
+    adminAuth,
+  ),
+);
+
 server.listen(env.port, () => {
-  console.log(`${show.avatarName} kiosk for ${show.eventName} on http://localhost:${env.port}`);
+  console.log(`${current.show.avatarName} kiosk for ${current.show.eventName} on http://localhost:${env.port}`);
   console.log(`Backstage screen on http://localhost:${env.port}/backstage.html`);
-  const face =
-    renderer === "image"
-      ? "FACE: none, image scene with the conversation typing into its speech bubbles (no avatar service used)"
-      : renderer === "anam"
-      ? `FACE: Anam (audio passthrough), avatar ${avatarId}`
-      : `FACE: LiveAvatar ${env.liveAvatarSandbox ? "SANDBOX (free, ~1 minute sessions)" : "LIVE"} mode, avatar ${avatarId}${prewarm ? ", kept warm between visits" : ""}`;
-  console.log(`${face}, voice ${voiceName}, model ${env.claudeModel}`);
+  console.log(
+    adminAuth.offReason
+      ? `Admin page off. ${adminAuth.offReason}`
+      : `Admin page on http://localhost:${env.port}/admin (profile "${current.name}" active)`,
+  );
 });

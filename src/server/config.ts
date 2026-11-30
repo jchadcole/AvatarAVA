@@ -128,11 +128,15 @@ const KioskScreen = z.object({
   visitorName: z.string().default("You"),
   /** Smaller line under the headline. "" hides it. */
   subtitle: z.string().default(""),
+  /** Line on the start screen above the Start button. "" hides it. */
+  startPrompt: z.string().default("{{company}}'s digital host. Tap to start a conversation."),
+  /** Label on the Start button. */
+  startButton: z.string().default("Start"),
   /** The landscape picture used when the renderer is "image", and where its two speech bubbles are. */
   scene: SceneScreen.default(SceneScreen.parse({})),
 });
 
-const ShowFile = z.object({
+export const ShowFile = z.object({
   id: z.string(),
   eventName: z.string(),
   company: z.string(),
@@ -215,21 +219,30 @@ export interface KnowledgeFile {
 export function loadShow(showsDir: string, name: string): ShowConfig {
   const dir = path.join(showsDir, name);
   const raw = JSON.parse(fs.readFileSync(path.join(dir, "show.json"), "utf8"));
+  return buildShow(raw, fs.readFileSync(path.join(dir, "persona.md"), "utf8"), readKnowledgeFiles(dir));
+}
+
+/**
+ * A show from its parts, as loadShow reads them from disk: the show.json object,
+ * the persona prompt and the knowledge files. Throws if show.json is invalid.
+ * The admin page uses it to check an edit before anything is written.
+ */
+export function buildShow(raw: unknown, persona: string, knowledgeFiles: KnowledgeFile[]): ShowConfig {
   const show = ShowFile.parse(raw);
+  if (!knowledgeFiles.length) throw new Error("No booth knowledge: add knowledge.md or files in knowledge/.");
   const fill = (text: string) =>
     text
       .replaceAll("{{avatarName}}", show.avatarName)
       .replaceAll("{{company}}", show.company)
       .replaceAll("{{eventName}}", show.eventName)
       .replaceAll("{{competitors}}", show.competitors.join(", ") || "none listed");
-  const knowledgeFiles = readKnowledgeFiles(dir);
   const screen = Object.fromEntries(
     Object.entries(show.screen).map(([key, value]) => [key, typeof value === "string" ? fill(value) : value]),
   ) as typeof show.screen;
   return {
     ...show,
     screen,
-    persona: fill(fs.readFileSync(path.join(dir, "persona.md"), "utf8")),
+    persona: fill(persona),
     knowledge: joinKnowledge(knowledgeFiles),
     knowledgeFiles,
   };
@@ -265,7 +278,7 @@ export function loadKnowledge(showDir: string): string {
   return joinKnowledge(readKnowledgeFiles(showDir));
 }
 
-function readKnowledgeFiles(showDir: string): KnowledgeFile[] {
+export function readKnowledgeFiles(showDir: string): KnowledgeFile[] {
   const files: string[] = [];
   if (fs.existsSync(path.join(showDir, "knowledge.md"))) files.push("knowledge.md");
   const folder = path.join(showDir, "knowledge");

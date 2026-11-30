@@ -7,7 +7,9 @@ type ServerMessage =
   | { type: "caption"; role: "visitor" | "avatar"; text: string }
   | { type: "caption_partial"; role: "visitor"; text: string }
   | { type: "suggestions"; items: string[] }
-  | { type: "end_visit"; reason: string };
+  | { type: "end_visit"; reason: string }
+  /** An admin switched Ava's profile or edited it: fetch the screen settings again. */
+  | { type: "config"; profile: string };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const video = $<HTMLVideoElement>("avatar");
@@ -30,6 +32,8 @@ interface ScreenConfig {
   logo: string;
   logoText: string;
   subtitle: string;
+  startPrompt: string;
+  startButton: string;
   videoFit: "cover" | "contain";
   avatarShare: number;
   avaName: string;
@@ -143,6 +147,9 @@ function handle(message: ServerMessage): void {
     case "end_visit":
       // Let the goodbye line finish before the avatar leaves.
       setTimeout(() => void endVisit(), message.reason === "staff" ? 0 : 4000);
+      break;
+    case "config":
+      void refreshShow();
       break;
   }
 }
@@ -442,6 +449,10 @@ class BubbleTranscript implements TranscriptView {
   }
 }
 
+/** Re-fits each bubble heading when the window or fonts change; one per heading, however often it is set. */
+const titleFits = new Map<string, () => void>();
+window.addEventListener("resize", () => titleFits.forEach((fit) => fit()));
+
 /** Writes a bubble heading, shrinking it until it fits its box. */
 function setTitle(id: string, text: string, color: string, box: SceneBox): void {
   const el = $(id);
@@ -459,7 +470,7 @@ function setTitle(id: string, text: string, color: string, box: SceneBox): void 
   fit();
   // Fonts and the window size change the text's width.
   void document.fonts?.ready.then(fit);
-  window.addEventListener("resize", fit);
+  titleFits.set(id, fit);
 }
 
 /** Sets up the landscape scene: the picture, the bubbles' places, and the controls bar. */
@@ -484,16 +495,24 @@ function showScene(scene: SceneConfig, names: { avaName: string; avatarName: str
   const fill = (text: string) => text.replaceAll("{{avaName}}", names.avaName).replaceAll("{{avatarName}}", names.avatarName);
   setTitle("ava-title", fill(scene.avaTitle), scene.avaTitleColor, scene.avaTitleBox);
   setTitle("caller-title", fill(scene.callerTitle), scene.callerTitleColor, scene.callerTitleBox);
-  if (scene.mouth.enabled) {
-    place("scene-mouth", scene.mouth);
-    sceneMouth = scene.mouth;
-  }
-  if (scene.wave.enabled) {
-    place("scene-wave", scene.wave);
-    sceneWave = scene.wave;
-  }
+  sceneMouth = scene.mouth.enabled ? scene.mouth : null;
+  $("scene-mouth").hidden = !scene.mouth.enabled;
+  if (scene.mouth.enabled) place("scene-mouth", scene.mouth);
+  sceneWave = scene.wave.enabled ? scene.wave : null;
+  $("scene-wave").hidden = !scene.wave.enabled;
+  if (scene.wave.enabled) place("scene-wave", scene.wave);
   frame.append($("panel"));
   $("scene").hidden = false;
+}
+
+/** Back to the portrait kiosk from the image scene (an admin switched to a profile with a face). */
+function hideScene(): void {
+  document.body.classList.remove("scene-mode");
+  $("stage").append($("panel"));
+  $("scene").hidden = true;
+  sceneMouth = null;
+  sceneWave = null;
+  titleFits.clear();
 }
 
 let transcript: TranscriptView = new Transcript();
@@ -711,6 +730,9 @@ function showHeader(screen: ScreenConfig): void {
   const logoText = $("logo-text");
   logoText.textContent = screen.logoText;
   logoText.hidden = Boolean(screen.logo) || !screen.logoText;
+  logo.onerror = null;
+  logo.hidden = !screen.logo;
+  if (!screen.logo) logo.removeAttribute("src");
   if (screen.logo) {
     logo.src = screen.logo;
     logo.hidden = false;
@@ -746,8 +768,15 @@ async function openSession(): Promise<Face> {
 /** Opens the next visit's avatar session in the background, when prewarm is on. */
 function warmUp(): void {
   if (!prewarm || spare || warming) return;
+  const key = shown?.faceKey;
   warming = openSession()
     .then((opened) => {
+      // An admin switched faces while this one loaded: close it and warm the new one.
+      if (key !== shown?.faceKey) {
+        void opened.stop().catch(() => {});
+        setTimeout(warmUp, 0);
+        return;
+      }
       spare = opened;
     })
     .catch((err) => {
@@ -830,6 +859,12 @@ async function endVisit(): Promise<void> {
   setSuggestions(startSuggestions);
   statusLine.textContent = "";
   await ending?.stop().catch(() => {});
+  // Settings an admin changed during the visit wait until the visitor has gone.
+  if (pendingShow) {
+    const next = pendingShow;
+    pendingShow = null;
+    applyShow(next);
+  }
   warmUp();
 }
 
@@ -927,20 +962,94 @@ function setSuggestions(items: string[]): void {
   );
 }
 
-async function init(): Promise<void> {
-  const showInfo = await (await fetch("/api/show")).json();
-  document.title = `${(showInfo.screen as ScreenConfig).avaName} · ${showInfo.company}`;
-  showHeader(showInfo.screen as ScreenConfig);
-  if (showInfo.renderer === "image") {
-    const scene = (showInfo.screen as ScreenConfig).scene;
-    showScene(scene, { avaName: (showInfo.screen as ScreenConfig).avaName, avatarName: showInfo.avatarName as string });
-    transcript = new BubbleTranscript(scene.idleText);
+/** What /api/show sends: the active Ava profile's screen settings and face. */
+interface ShowInfo {
+  profile: string;
+  faceKey: string;
+  company: string;
+  avatarName: string;
+  eventName: string;
+  suggestedQuestions: string[];
+  screen: ScreenConfig;
+  sandbox: boolean;
+  prewarm: boolean;
+  renderer: Renderer;
+  voice: string;
+}
+
+/** The settings on screen now, and ones that arrived mid-visit and wait for it to end. */
+let shown: ShowInfo | null = null;
+let pendingShow: ShowInfo | null = null;
+
+/** A visitor is at the kiosk, or one just tapped Start. */
+function inVisit(): boolean {
+  return session !== null || startButton.disabled || document.body.classList.contains("in-visit");
+}
+
+/**
+ * Puts a profile's settings on screen. Safe to call again at any time: an admin
+ * switching profiles or editing text calls it with no page reload. During a
+ * visit only the header and headings change; the layout, face and buttons wait
+ * until the visitor leaves.
+ */
+function applyShow(info: ShowInfo): void {
+  const screen = info.screen;
+  document.title = `${screen.avaName} · ${info.company}`;
+  showHeader(screen);
+  startSuggestions = info.suggestedQuestions;
+  const wantScene = info.renderer === "image";
+  if (inVisit()) {
+    // Headings in the scene are text too; update them only if the layout stays the same.
+    if (wantScene && shown?.renderer === "image") showScene(screen.scene, { avaName: screen.avaName, avatarName: info.avatarName });
+    pendingShow = info;
+    return;
   }
-  $("attract-sub").textContent = `${showInfo.company}'s digital host. Tap to start a conversation.`;
-  sandboxBadge.hidden = !showInfo.sandbox;
-  prewarm = Boolean(showInfo.prewarm);
-  startSuggestions = showInfo.suggestedQuestions as string[];
+  pendingShow = null;
+  const faceChanged = shown !== null && shown.faceKey !== info.faceKey;
+  if (wantScene) {
+    showScene(screen.scene, { avaName: screen.avaName, avatarName: info.avatarName });
+    transcript = new BubbleTranscript(screen.scene.idleText);
+  } else if (document.body.classList.contains("scene-mode")) {
+    hideScene();
+    transcript.clear();
+    transcript = new Transcript();
+  }
+  transcript.clear();
+  const attractSub = $("attract-sub");
+  attractSub.textContent = screen.startPrompt;
+  attractSub.hidden = !screen.startPrompt;
+  startButton.textContent = screen.startButton || "Start";
+  sandboxBadge.hidden = !info.sandbox;
+  prewarm = Boolean(info.prewarm);
   setSuggestions(startSuggestions);
+  shown = info;
+  // A face kept warm for the old profile is the wrong face now.
+  if (faceChanged || !prewarm) {
+    const old = spare;
+    spare = null;
+    void old?.stop().catch(() => {});
+  }
+  if (faceChanged) warmUp();
+}
+
+async function fetchShow(): Promise<ShowInfo> {
+  const res = await fetch("/api/show", { cache: "no-store" });
+  if (!res.ok) throw new Error(`/api/show answered ${res.status}`);
+  return (await res.json()) as ShowInfo;
+}
+
+/** An admin changed the profile: show the new settings without reloading the page. */
+async function refreshShow(): Promise<void> {
+  try {
+    applyShow(await fetchShow());
+  } catch (err) {
+    console.error("[kiosk] could not load the new settings", err);
+    reportError(`Could not load new settings from the admin page: ${describe(err)}`);
+  }
+}
+
+async function init(): Promise<void> {
+  applyShow(await fetchShow());
   attract.hidden = false;
   requestAnimationFrame(drawWave);
   connect();

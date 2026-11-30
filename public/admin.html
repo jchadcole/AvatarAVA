@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ava admin</title>
+    <link rel="stylesheet" href="admin.css" />
+  </head>
+  <body>
+    <!-- Sign in with the shared ADMIN_PASSWORD from .env. -->
+    <main id="login" hidden>
+      <form id="login-form" class="card">
+        <h1>Ava admin</h1>
+        <p class="muted">Switch Ava profiles and edit what the kiosk says and shows. Changes go live without a restart.</p>
+        <label for="password">Admin password</label>
+        <input id="password" type="password" autocomplete="current-password" required />
+        <button type="submit" class="primary">Sign in</button>
+        <p id="login-error" class="error" role="alert"></p>
+      </form>
+    </main>
+
+    <div id="app" hidden>
+      <header id="topbar">
+        <h1>Ava admin</h1>
+        <p id="live" role="status"></p>
+        <button id="sign-out" class="link">Sign out</button>
+      </header>
+      <p id="overrides" class="banner" hidden></p>
+
+      <div id="layout">
+        <nav id="sidebar" aria-label="Profiles">
+          <h2>Profiles</h2>
+          <ul id="profiles"></ul>
+          <details id="new-profile">
+            <summary>New profile</summary>
+            <form id="new-form">
+              <label for="new-name">Name</label>
+              <input id="new-name" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,39}" placeholder="e.g. cdc-show" />
+              <label for="new-from">Copy from</label>
+              <select id="new-from"></select>
+              <button type="submit">Create</button>
+              <p id="new-error" class="error" role="alert"></p>
+            </form>
+          </details>
+        </nav>
+
+        <section id="editor" aria-live="polite">
+          <div id="editor-head">
+            <div>
+              <h2 id="profile-name"></h2>
+              <p id="profile-note" class="muted"></p>
+            </div>
+            <button id="activate" class="primary">Make active</button>
+          </div>
+          <div id="tabs" role="tablist"></div>
+          <div id="panes"></div>
+        </section>
+      </div>
+
+      <footer id="savebar">
+        <p id="save-status" role="status"></p>
+        <button id="revert">Discard changes</button>
+        <button id="save" class="primary">Save</button>
+      </footer>
+    </div>
+
+    <script type="module" src="admin.js"></script>
+  </body>
+</html>

@@ -2,6 +2,17 @@
 
 A trade-show booth demo where visitors talk to a realistic human avatar. This is the **pilot**: a hosted LiveAvatar face driven by our own speech-to-text, Claude brain, guardrails and voice, so the brain carries over unchanged when we move to a local MetaHuman build later.
 
+## Two demo versions
+
+Both use push-to-talk (hold the button or the spacebar). Each is a profile in `shows/`:
+
+| Profile | What the visitor sees | Start it with |
+|---|---|---|
+| `demo` | The original portrait kiosk: a talking human avatar (LiveAvatar) with the live transcript under it | `SHOW=demo npm start` |
+| `demo-scene` | The split-screen scene: the AVA robot and the caller, with the words typing into speech bubbles | `SHOW=demo-scene npm start` |
+
+You can also switch between them with **Make active** on the admin page. An `AVA_RENDERER` line in `.env` overrides both profiles' look, so leave it out to use these. The phone-line version is not on `main` yet.
+
 ## How it works
 
 ```

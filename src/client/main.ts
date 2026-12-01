@@ -97,6 +97,10 @@ interface SceneWave extends SceneBox {
   lineBox: SceneBox;
   avaSpot: SceneBox;
   callerSpot: SceneBox;
+  spotBacking: string;
+  spotBars: number[];
+  spotSpacing: number;
+  spotBarWidth: number;
   avaColor: string;
   callerColor: string;
   bars: number[];
@@ -533,6 +537,10 @@ function showScene(scene: SceneConfig, names: { avaName: string; avatarName: str
   $("scene-wave-caller").hidden = style !== "speakers";
   if (style === "bars") place("scene-wave", scene.wave);
   if (style === "line") place("scene-wave", scene.wave.lineBox);
+  for (const id of ["scene-wave-ava", "scene-wave-caller"]) {
+    // The spots hide the icons painted in the bubbles under the bubble's own white.
+    $(id).style.background = style === "speakers" ? scene.wave.spotBacking : "";
+  }
   if (style === "speakers") {
     place("scene-wave-ava", scene.wave.avaSpot);
     place("scene-wave-caller", scene.wave.callerSpot);
@@ -779,9 +787,10 @@ function drawSceneWave(time: number, config: SceneWave): void {
   lastWaveTime = time;
 
   if (config.style === "speakers") {
-    const bars = { ...config, glowColor: "", barWidth: config.barWidth * 1.5 };
-    drawBars($<HTMLCanvasElement>("scene-wave-ava"), time, { ...bars, color: config.avaColor }, avaWaveLevel, 0.45);
-    drawBars($<HTMLCanvasElement>("scene-wave-caller"), time, { ...bars, color: config.callerColor }, callerWaveLevel, 0.45);
+    // Shaped like the painted icon they cover: still at rest, moving while that side talks.
+    const bars = { bars: config.spotBars, spacing: config.spotSpacing, barWidth: config.spotBarWidth, glowColor: "" };
+    drawBars($<HTMLCanvasElement>("scene-wave-ava"), time, { ...bars, color: config.avaColor }, avaWaveLevel, 1);
+    drawBars($<HTMLCanvasElement>("scene-wave-caller"), time, { ...bars, color: config.callerColor }, callerWaveLevel, 1);
   } else if (config.style === "line") {
     drawLine($<HTMLCanvasElement>("scene-wave"), time, dt, config);
   } else {

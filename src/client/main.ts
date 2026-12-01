@@ -78,6 +78,12 @@ interface SceneMouth extends SceneBox {
 
 interface SceneWave extends SceneBox {
   enabled: boolean;
+  style: "bars" | "line" | "speakers";
+  lineBox: SceneBox;
+  avaSpot: SceneBox;
+  callerSpot: SceneBox;
+  avaColor: string;
+  callerColor: string;
   bars: number[];
   spacing: number;
   barWidth: number;
@@ -499,8 +505,16 @@ function showScene(scene: SceneConfig, names: { avaName: string; avatarName: str
   $("scene-mouth").hidden = !scene.mouth.enabled;
   if (scene.mouth.enabled) place("scene-mouth", scene.mouth);
   sceneWave = scene.wave.enabled ? scene.wave : null;
-  $("scene-wave").hidden = !scene.wave.enabled;
-  if (scene.wave.enabled) place("scene-wave", scene.wave);
+  const style = scene.wave.enabled ? scene.wave.style : null;
+  $("scene-wave").hidden = style !== "bars" && style !== "line";
+  $("scene-wave-ava").hidden = style !== "speakers";
+  $("scene-wave-caller").hidden = style !== "speakers";
+  if (style === "bars") place("scene-wave", scene.wave);
+  if (style === "line") place("scene-wave", scene.wave.lineBox);
+  if (style === "speakers") {
+    place("scene-wave-ava", scene.wave.avaSpot);
+    place("scene-wave-caller", scene.wave.callerSpot);
+  }
   frame.append($("panel"));
   $("scene").hidden = false;
 }
@@ -646,54 +660,140 @@ function withAlpha(hex: string, alpha: number): string {
 
 /** The image scene's wave, when it has one. */
 let sceneWave: SceneWave | null = null;
-/** Smoothed loudness driving the scene's wave, 0..1. */
+/** Smoothed loudness driving the scene's wave, 0..1: both sides, AVA's voice, the visitor's mic. */
 let sceneLevel = 0;
+let avaWaveLevel = 0;
+let callerWaveLevel = 0;
+/** Which side the "line" wave is tinted for and flowing from: 1 AVA, -1 the caller, 0 nobody. */
+let lineSide = 0;
+let linePhase = 0;
+let lastWaveTime = 0;
 
 /**
- * Draws the scene's glowing bars: calm and barely breathing when nobody talks,
- * jumping with the host's voice as it plays and with the visitor's microphone.
+ * ?previewWave=ava or ?previewWave=caller on the kiosk's address fakes that side
+ * talking, so the wave styles can be compared without a visit.
  */
-function drawSceneWave(time: number, config: SceneWave): void {
-  const canvas = $<HTMLCanvasElement>("scene-wave");
-  const ratio = window.devicePixelRatio || 1;
-  const width = Math.round(canvas.clientWidth * ratio);
-  const height = Math.round(canvas.clientHeight * ratio);
-  if (!width || !height) return;
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
-  }
-  const state = document.body.dataset.state;
-  const voice = Math.min(1, voiceLevel() * 5);
-  const mic = state === "listening" ? Math.min(1, micLevel * 6) : 0;
-  const target = Math.max(voice, mic);
-  // Rise fast, fall slowly, so the bars read as speech rather than flicker.
-  sceneLevel += (target - sceneLevel) * (target > sceneLevel ? 0.45 : 0.12);
+const previewWave = new URLSearchParams(location.search).get("previewWave");
+function previewLevel(side: "ava" | "caller", time: number): number {
+  if (previewWave !== side) return 0;
+  return 0.12 + 0.1 * Math.abs(Math.sin(time / 130) * Math.sin(time / 370));
+}
 
+/** Rise fast, fall slowly, so the bars read as speech rather than flicker. */
+function smooth(level: number, target: number): number {
+  return level + (target - level) * (target > level ? 0.45 : 0.12);
+}
+
+/** Draws the scene's wave in the style the show picked. */
+function drawSceneWave(time: number, config: SceneWave): void {
+  const state = document.body.dataset.state;
+  const voice = Math.min(1, (voiceLevel() + previewLevel("ava", time)) * 5);
+  const mic = Math.min(1, (state === "listening" ? micLevel * 6 : 0) + previewLevel("caller", time) * 6);
+  sceneLevel = smooth(sceneLevel, Math.max(voice, mic));
+  avaWaveLevel = smooth(avaWaveLevel, voice);
+  callerWaveLevel = smooth(callerWaveLevel, mic);
+  const dt = Math.min(100, time - (lastWaveTime || time));
+  lastWaveTime = time;
+
+  if (config.style === "speakers") {
+    const bars = { ...config, glowColor: "", barWidth: config.barWidth * 1.5 };
+    drawBars($<HTMLCanvasElement>("scene-wave-ava"), time, { ...bars, color: config.avaColor }, avaWaveLevel, 0.45);
+    drawBars($<HTMLCanvasElement>("scene-wave-caller"), time, { ...bars, color: config.callerColor }, callerWaveLevel, 0.45);
+  } else if (config.style === "line") {
+    drawLine($<HTMLCanvasElement>("scene-wave"), time, dt, config);
+  } else {
+    drawBars($<HTMLCanvasElement>("scene-wave"), time, config, sceneLevel, 1);
+  }
+}
+
+/**
+ * Glowing bars: calm and barely breathing when nobody talks, jumping with the
+ * voice they follow. `restAlpha` dims them while quiet (1 keeps them lit).
+ */
+function drawBars(
+  canvas: HTMLCanvasElement,
+  time: number,
+  look: Pick<SceneWave, "bars" | "spacing" | "barWidth" | "color" | "glowColor">,
+  level: number,
+  restAlpha: number,
+): void {
+  if (!fitCanvas(canvas)) return;
+  const { width, height } = canvas;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.clearRect(0, 0, width, height);
-  const n = config.bars.length;
-  const barWidth = config.barWidth * width;
-  const activity = Math.min(1, sceneLevel * 3);
-  ctx.fillStyle = config.color;
-  ctx.shadowColor = config.glowColor;
-  ctx.shadowBlur = barWidth * 2.2;
-  config.bars.forEach((rest, i) => {
+  const n = look.bars.length;
+  const barWidth = look.barWidth * width;
+  const activity = Math.min(1, level * 3);
+  ctx.globalAlpha = restAlpha + (1 - restAlpha) * activity;
+  ctx.fillStyle = look.color;
+  if (look.glowColor) {
+    ctx.shadowColor = look.glowColor;
+    ctx.shadowBlur = barWidth * 2.2;
+  }
+  look.bars.forEach((rest, i) => {
     const calm = 1 + 0.05 * Math.sin(time / 700 + i * 0.9);
     // Each bar moves at its own pace, so the wave ripples instead of pumping as one block.
     const wobble = 0.5 + 0.5 * Math.sin(time / (85 + i * 23) + i * 1.7) * Math.sin(time / (210 + i * 31));
-    const lively = 0.45 + sceneLevel * 1.5 * (0.55 + 0.75 * wobble);
+    const lively = 0.45 + level * 1.5 * (0.55 + 0.75 * wobble);
     const scale = calm * (1 - activity) + lively * activity;
     const h = Math.min(height * 0.92, Math.max(barWidth, rest * height * scale));
-    const x = width / 2 + (i - (n - 1) / 2) * config.spacing * width - barWidth / 2;
+    const x = width / 2 + (i - (n - 1) / 2) * look.spacing * width - barWidth / 2;
     const y = (height - h) / 2;
     ctx.beginPath();
     ctx.roundRect(x, y, barWidth, h, barWidth / 2);
     // Twice for a stronger glow, like the light in the picture.
     ctx.fill();
-    ctx.fill();
+    if (look.glowColor) ctx.fill();
   });
+  ctx.globalAlpha = 1;
+}
+
+/**
+ * The call line: a thin glowing line between AVA and the caller that ripples
+ * with the voice. The ripples travel away from whoever is talking, toward the
+ * listener, and the glow takes that side's color.
+ */
+function drawLine(canvas: HTMLCanvasElement, time: number, dt: number, config: SceneWave): void {
+  if (!fitCanvas(canvas)) return;
+  const { width, height } = canvas;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const ratio = window.devicePixelRatio || 1;
+  if (avaWaveLevel > 0.04 && avaWaveLevel >= callerWaveLevel) lineSide = 1;
+  else if (callerWaveLevel > 0.04) lineSide = -1;
+  else if (sceneLevel < 0.02) lineSide = 0;
+  const level = Math.max(avaWaveLevel, callerWaveLevel);
+  // AVA is on the left, so her ripples run right; the caller's run left.
+  linePhase += (dt / 1000) * (lineSide >= 0 ? 1 : -1) * (2 + level * 10);
+  const tint = lineSide > 0 ? config.avaColor : lineSide < 0 ? config.callerColor : config.glowColor;
+
+  ctx.clearRect(0, 0, width, height);
+  const mid = height / 2;
+  const amp = height * 0.45 * Math.min(1, 0.04 + level * 1.6);
+  const path = new Path2D();
+  const steps = Math.max(60, Math.round(width / (3 * ratio)));
+  for (let s = 0; s <= steps; s++) {
+    const u = s / steps;
+    // Taper to nothing at both ends, so the line meets the picture's own glow softly.
+    const envelope = Math.pow(Math.sin(Math.PI * u), 1.5);
+    const k = u * 26 - linePhase * 6;
+    const wave = Math.sin(k) * 0.6 + Math.sin(k * 2.3 + time / 170) * 0.3 + Math.sin(k * 0.5 - time / 400) * 0.25;
+    const y = mid + amp * envelope * wave;
+    if (s === 0) path.moveTo(0, y);
+    else path.lineTo(u * width, y);
+  }
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.shadowColor = tint;
+  ctx.shadowBlur = (8 + level * 18) * ratio;
+  ctx.strokeStyle = withAlpha(tint, 0.85);
+  ctx.lineWidth = (3 + level * 3) * ratio;
+  ctx.stroke(path);
+  ctx.shadowBlur = 4 * ratio;
+  ctx.strokeStyle = config.color;
+  ctx.lineWidth = 1.4 * ratio;
+  ctx.stroke(path);
 }
 
 // ---- Header ------------------------------------------------------------

@@ -27,3 +27,99 @@ export function within(outer: Box, inner: Box): Box {
     height: (inner.height / 100) * outer.height,
   };
 }
+
+/** Left and right edges (0..1 of the picture's width) of what can be seen in a part of it. */
+export interface Span {
+  from: number;
+  to: number;
+}
+
+/**
+ * Where a custom bot is drawn. Like the scene's robot, only its top part shows
+ * (`show`, 0..1 of the picture's height, e.g. 0.6 = from the middle up), standing
+ * on the box's bottom edge, which is the desk: the rest is behind it. The part
+ * that shows is as tall as the box, so a mascot comes out the robot's size,
+ * unless what can be seen of it (`span`, e.g. a bird without its tail) would be
+ * wider than the box: then it is as wide as the box. It is centered on the box. `visible` is the part
+ * shown, `picture` the whole picture (its bottom runs past the box, hidden).
+ */
+export function botRects(
+  box: Box,
+  picAr: number,
+  sceneAr: number,
+  show: number,
+  span: Span = { from: 0, to: 1 },
+): { visible: Box; picture: Box } {
+  const shownAr = picAr / show;
+  const seen = Math.max(0.05, span.to - span.from);
+  let height = box.height;
+  let width = (height * shownAr) / sceneAr;
+  const widest = box.width;
+  if (width * seen > widest) {
+    width = widest / seen;
+    height = (width * sceneAr) / shownAr;
+  }
+  const center = box.left + box.width / 2;
+  const left = center - width * ((span.from + span.to) / 2);
+  const visible = { left, top: box.top + box.height - height, width, height };
+  return { visible, picture: { ...visible, height: height / show } };
+}
+
+const spans = new Map<string, Span>();
+
+/**
+ * What can be seen of a loaded picture across its top `show` part: the left and
+ * right edges of its non-transparent pixels. The whole width when the picture
+ * can't be read (another site's picture) or has no transparency.
+ */
+export function visibleSpan(img: HTMLImageElement, show: number): Span {
+  const key = `${img.currentSrc || img.src}|${show}`;
+  const known = spans.get(key);
+  if (known) return known;
+  let span: Span = { from: 0, to: 1 };
+  try {
+    const scale = Math.min(1, 200 / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale * show));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    ctx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight * show, 0, 0, w, h);
+    const px = ctx.getImageData(0, 0, w, h).data;
+    let min = w, max = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (px[(y * w + x) * 4 + 3] < 40) continue;
+        if (x < min) min = x;
+        if (x > max) max = x;
+      }
+    }
+    if (max >= min) span = { from: min / w, to: (max + 1) / w };
+  } catch {
+    // A picture from another site can't be read; use its whole width.
+  }
+  spans.set(key, span);
+  return span;
+}
+
+/** The same span, mirrored when the picture is flipped. */
+export function flipSpan(span: Span, flip: boolean): Span {
+  return flip ? { from: 1 - span.to, to: 1 - span.from } : span;
+}
+
+/** The bot's mouth (in percent of its picture) in scene percent, mirrored with the picture when it is flipped. */
+export function botMouth(picture: Box, mouth: Box, flip: boolean): Box {
+  return within(picture, flip ? { ...mouth, left: 100 - mouth.left - mouth.width } : mouth);
+}
+
+/** The inverse of botMouth: a mouth box in scene percent, as percent of the bot's picture. */
+export function mouthInPicture(picture: Box, mouth: Box, flip: boolean): Box {
+  const m = {
+    left: ((mouth.left - picture.left) / picture.width) * 100,
+    top: ((mouth.top - picture.top) / picture.height) * 100,
+    width: (mouth.width / picture.width) * 100,
+    height: (mouth.height / picture.height) * 100,
+  };
+  return flip ? { ...m, left: 100 - m.left - m.width } : m;
+}

@@ -22,6 +22,39 @@ export async function hasTransparency(source: Blob | string): Promise<boolean> {
 }
 
 /**
+ * Which way a cut-out mascot faces, from its shape: the head (its top part) sits
+ * toward the side it faces, with the body or tail trailing behind. "front" when
+ * it is about even, or the picture has no transparency to go by.
+ */
+export async function guessFacing(source: Blob | string): Promise<"left" | "right" | "front"> {
+  const img = await loadBitmap(source);
+  const scale = Math.min(1, 240 / Math.max(img.width, img.height));
+  const w = Math.max(1, Math.round(img.width * scale));
+  const h = Math.max(1, Math.round(img.height * scale));
+  const px = draw(img, w, h).data.data;
+  let minX = w, maxX = -1, minY = h, maxY = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (px[(y * w + x) * 4 + 3] < 128) continue;
+      minX = Math.min(minX, x), maxX = Math.max(maxX, x), minY = Math.min(minY, y), maxY = Math.max(maxY, y);
+    }
+  }
+  if (maxX < 0 || (minX === 0 && maxX === w - 1 && minY === 0 && maxY === h - 1)) return "front";
+  const headEnd = minY + (maxY - minY) * 0.35;
+  let all = 0, allX = 0, head = 0, headX = 0;
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      if (px[(y * w + x) * 4 + 3] < 128) continue;
+      all++, allX += x;
+      if (y <= headEnd) head++, headX += x;
+    }
+  }
+  if (!head) return "front";
+  const lean = (headX / head - allX / all) / (maxX - minX + 1);
+  return lean < -0.04 ? "left" : lean > 0.04 ? "right" : "front";
+}
+
+/**
  * Makes a plain background see-through and trims the empty margin. `everywhere`
  * also clears background-colored areas not touching the edges (the inside of an
  * "O" in a logo); leave it off for a mascot, whose white highlights should stay.

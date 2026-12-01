@@ -16,6 +16,8 @@ Versions follow [semantic versioning](https://semver.org/): while we are on 0.x,
 
 - Scene layers: pictures without a real transparent background (a JPG, or a logo on white or on a painted checkerboard) get their plain background removed automatically on upload for the headset logo and the bot, with a "Remove its background" button for a picture already in use. Each layer card lists what makes a good picture, and the bot has Size, Left/right and Up/down sliders. A custom bot's light mouth is now off until it is placed, and sits behind the laptop like the bot.
 
+- Scene layers: a custom bot now sits like the robot. Only its top part shows (from about the middle up, the rest behind the desk), sized to the robot, and a mascot that faces left is mirrored to face the agent. The bot card has "Mirror it" and "Shows from the top" to change either.
+
 ## [0.1.0] - 2026-11-30
 
 First tagged release: everything merged to `main` from the pilot PRs.

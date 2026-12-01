@@ -1,5 +1,5 @@
 import { createFace, unlockAudio, voiceLevel, type Face, type Renderer } from "./faces.ts";
-import { fittedRect, within } from "./sceneMath.ts";
+import { botMouth, botRects, flipSpan, visibleSpan } from "./sceneMath.ts";
 
 type ServerMessage =
   | { type: "say"; text: string; audio: string }
@@ -80,6 +80,8 @@ interface SceneLayers {
     box: SceneBox;
     plate: string;
     foreground: string;
+    flip: boolean;
+    show: number;
     mouth: SceneBox & { enabled: boolean };
   };
 }
@@ -529,7 +531,7 @@ function showScene(scene: SceneConfig, names: { avaName: string; avatarName: str
   sceneMouth = mouthOn ? scene.mouth : null;
   $("scene-mouth").hidden = !mouthOn;
   if (mouthOn && !customBot) place("scene-mouth", scene.mouth);
-  if (mouthOn && customBot) placeBotMouth(bot, scene.aspectRatio);
+  if (customBot) placeBot(bot, scene.aspectRatio, mouthOn);
   sceneWave = scene.wave.enabled ? scene.wave : null;
   const style = scene.wave.enabled ? scene.wave.style : null;
   $("scene-wave").hidden = style !== "bars" && style !== "line";
@@ -578,36 +580,40 @@ function placeLayers(layers: SceneLayers, place: (id: string, box: SceneBox) => 
     logo.style.setProperty("--logo-size", `${layers.headsetLogo.size * 100}%`);
   }
 
-  const bot = $<HTMLImageElement>("layer-bot");
+  const bot = $("layer-bot");
   const front = $<HTMLImageElement>("layer-foreground");
   bot.hidden = !layers.bot.image;
   front.hidden = !layers.bot.image || !layers.bot.foreground;
   if (layers.bot.image) {
-    place("layer-bot", layers.bot.box);
-    setSrc(bot, layers.bot.image);
+    setSrc(bot.querySelector("img")!, layers.bot.image);
     if (layers.bot.foreground) setSrc(front, layers.bot.foreground);
   }
 }
 
 /**
- * Puts the light mouth on a custom bot. Its place is in percent of the bot as
- * drawn: the picture fits inside its box standing on the bottom edge, so the
- * mouth stays on the face whatever the picture's shape. Waits for the picture.
+ * Puts a custom bot in the scene once its picture has loaded (its shape sets its
+ * size): its top part standing on the desk, mirrored if set, and the light mouth
+ * on it when that is on (in percent of the picture, so it follows the bot).
  */
-function placeBotMouth(bot: SceneLayers["bot"], sceneAr: number): void {
-  const img = $<HTMLImageElement>("layer-bot");
+function placeBot(bot: SceneLayers["bot"], sceneAr: number, mouthOn: boolean): void {
+  const holder = $("layer-bot");
+  const img = holder.querySelector("img")!;
+  const pct = (box: SceneBox) => ({ left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%` });
   const apply = () => {
     if (!img.naturalWidth || !img.naturalHeight) return;
-    const mouth = within(fittedRect(bot.box, img.naturalWidth / img.naturalHeight, sceneAr), bot.mouth);
-    Object.assign($("scene-mouth").style, {
-      left: `${mouth.left}%`,
-      top: `${mouth.top}%`,
-      width: `${mouth.width}%`,
-      height: `${mouth.height}%`,
-    });
+    const span = flipSpan(visibleSpan(img, bot.show), bot.flip);
+    const { visible, picture } = botRects(bot.box, img.naturalWidth / img.naturalHeight, sceneAr, bot.show, span);
+    Object.assign(holder.style, pct(visible));
+    holder.style.setProperty("--bot-show", String(bot.show));
+    holder.style.setProperty("--bot-flip", bot.flip ? "-1" : "1");
+    holder.style.visibility = "";
+    if (mouthOn) Object.assign($("scene-mouth").style, pct(botMouth(picture, bot.mouth, bot.flip)));
   };
-  if (img.complete && img.naturalWidth) apply();
-  else img.addEventListener("load", apply, { once: true });
+  if (img.complete && img.naturalWidth && img.getAttribute("src") === bot.image) apply();
+  else {
+    holder.style.visibility = "hidden";
+    img.addEventListener("load", apply, { once: true });
+  }
 }
 
 /** Back to the portrait kiosk from the image scene (an admin switched to a profile with a face). */

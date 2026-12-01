@@ -5,8 +5,8 @@
  * the draft show.json like every other tab, so Save puts it live on the kiosks
  * and the change log can roll it back.
  */
-import { hasTransparency, removeBackground } from "./cutout.ts";
-import { fittedRect, within, type Box } from "./sceneMath.ts";
+import { guessFacing, hasTransparency, removeBackground } from "./cutout.ts";
+import { botMouth, botRects, flipSpan, mouthInPicture, visibleSpan, type Box } from "./sceneMath.ts";
 
 type Json = Record<string, unknown>;
 
@@ -21,7 +21,7 @@ interface PreviewScene {
   layers: {
     tv: { image: string; box: Box; mask: string; fit: string; color: string; softness: number };
     headsetLogo: { image: string; box: Box; backing: string; size: number };
-    bot: { image: string; box: Box; plate: string; foreground: string; mouth: Box & { enabled: boolean } };
+    bot: { image: string; box: Box; plate: string; foreground: string; flip: boolean; show: number; mouth: Box & { enabled: boolean } };
   };
 }
 
@@ -91,7 +91,8 @@ const LAYERS: LayerInfo[] = [
     what: "Replaces the orange robot, e.g. with the agency's mascot. It stands behind the laptop, and the light mouth follows it.",
     tips: [
       "Almost any picture works: JPG or PNG, any size. A plain background (white, gray or a fake checkerboard) is removed for you, the empty edges are trimmed, and the mascot is fitted into the robot's spot, standing on the desk. Then use the sliders.",
-      "Best results: the whole mascot, facing forward, on a plain background that's a different color from the mascot. At least 800 px tall.",
+      "Like the robot, it shows from about the middle up, the rest behind the desk, at the robot's size. A mascot facing left is turned around to face the agent. Change either below.",
+      "Best results: the whole mascot on a plain background that's a different color from the mascot. At least 800 px tall.",
       "Avoid photos with a room or scenery behind the mascot, a floor or a shadow under it, or other things in the picture: the background can't be removed from those.",
       "A PNG that already has a transparent background is used as is.",
     ],
@@ -188,8 +189,11 @@ export function layersPane(host: LayersHost): HTMLElement {
       parts.push(box);
     }
     if (bot.image) {
-      const pic = img(bot.image, "lp-bot", bot.box);
-      parts.push(pic);
+      // Placed once the picture loads (see placeBot): its shape sets its size.
+      const holder = el("div", "lp-bot", bot.box);
+      holder.style.visibility = "hidden";
+      holder.append(img(bot.image, "", null));
+      parts.push(holder);
       if (bot.foreground) parts.push(img(bot.foreground, "lp-front", null));
     }
     if (logo.image) {
@@ -213,17 +217,11 @@ export function layersPane(host: LayersHost): HTMLElement {
       if (!data.image) continue;
       parts.push(handle(layer.id, data.box, layer.title));
     }
-    if (bot.image && bot.mouth.enabled) {
-      const pic = parts.find((p) => p.classList.contains("lp-bot")) as HTMLImageElement | undefined;
-      const placeMouth = () => {
-        if (!preview || !pic?.naturalWidth) return;
-        const drawn = fittedRect(preview.scene.layers.bot.box, pic.naturalWidth / pic.naturalHeight, scene.aspectRatio);
-        const mouth = handle("mouth", within(drawn, preview.scene.layers.bot.mouth), "Mouth", drawn);
-        frame.querySelector('[data-handle="mouth"]')?.remove();
-        frame.append(mouth);
-      };
-      if (pic?.complete) queueMicrotask(placeMouth);
-      else pic?.addEventListener("load", placeMouth, { once: true });
+    if (bot.image) {
+      const pic = parts.find((p) => p.classList.contains("lp-bot"))?.querySelector("img");
+      const place = () => placeBot(pic!);
+      if (pic?.complete) queueMicrotask(place);
+      else pic?.addEventListener("load", place, { once: true });
     } else if (!bot.image && scene.mouth.enabled) {
       // The built-in robot's mouth, shown for reference only.
       const mouth = el("div", "lp-mouth-ref", scene.mouth);
@@ -237,6 +235,19 @@ export function layersPane(host: LayersHost): HTMLElement {
       size *= 0.96;
       title.style.fontSize = `${size}cqw`;
     }
+  }
+
+  /** Sizes the custom bot from its picture's shape, as on the kiosk, and puts the mouth's handle on it. */
+  function placeBot(pic: HTMLImageElement): void {
+    if (!preview || !pic.naturalWidth || !pic.isConnected) return;
+    const bot = preview.scene.layers.bot;
+    const span = flipSpan(visibleSpan(pic, bot.show), bot.flip);
+    const { visible, picture } = botRects(bot.box, pic.naturalWidth / pic.naturalHeight, preview.scene.aspectRatio, bot.show, span);
+    const holder = pic.parentElement!;
+    Object.assign(holder.style, pct(visible), { visibility: "" });
+    Object.assign(pic.style, { height: `${100 / bot.show}%`, transform: bot.flip ? "scaleX(-1)" : "" });
+    frame.querySelector('[data-handle="mouth"]')?.remove();
+    if (bot.mouth.enabled) frame.append(handle("mouth", botMouth(picture, bot.mouth, bot.flip), "Mouth", picture));
   }
 
   /** A box you can drag to move, and resize from its bottom-right corner. */
@@ -269,14 +280,8 @@ export function layersPane(host: LayersHost): HTMLElement {
         const next = resizing
           ? { ...start.box, width: Math.max(0.5, start.box.width + dx), height: Math.max(0.5, start.box.height + dy) }
           : { ...start.box, left: start.box.left + dx, top: start.box.top + dy };
-        if (id === "mouth" && parent) {
-          setBox(id, {
-            left: ((next.left - parent.left) / parent.width) * 100,
-            top: ((next.top - parent.top) / parent.height) * 100,
-            width: (next.width / parent.width) * 100,
-            height: (next.height / parent.height) * 100,
-          });
-        } else setBox(id, next);
+        if (id === "mouth" && parent) setBox(id, mouthInPicture(parent, next, preview!.scene.layers.bot.flip));
+        else setBox(id, next);
         Object.assign(h.style, pct(next));
         if (id !== "mouth") reflow(id, next);
       };
@@ -298,7 +303,9 @@ export function layersPane(host: LayersHost): HTMLElement {
       if (!delta) return;
       e.preventDefault();
       const b = id === "mouth" ? preview!.scene.layers.bot.mouth : currentBox(id);
-      setBox(id, { ...b, left: round(b.left + delta[0]), top: round(b.top + delta[1]) });
+      // The mouth is kept in the unflipped picture's terms, so left is right when the bot is mirrored.
+      const dx = id === "mouth" && preview!.scene.layers.bot.flip ? -delta[0] : delta[0];
+      setBox(id, { ...b, left: round(b.left + dx), top: round(b.top + delta[1]) });
       draw();
       drawCards();
       (frame.querySelector(`[data-handle="${id}"]`) as HTMLElement | null)?.focus();
@@ -310,8 +317,10 @@ export function layersPane(host: LayersHost): HTMLElement {
   function reflow(id: LayerId, box: Box): void {
     const cls = { tv: "lp-tv", headsetLogo: "lp-logo", bot: "lp-bot" }[id];
     const node = frame.querySelector<HTMLElement>(`.${cls}`);
-    if (node) Object.assign(node.style, pct(box));
-    if (id === "bot") frame.querySelector('[data-handle="mouth"]')?.remove();
+    if (id === "bot") {
+      const pic = node?.querySelector("img");
+      if (pic) placeBot(pic);
+    } else if (node) Object.assign(node.style, pct(box));
   }
 
   function currentBox(id: Handle): Box {
@@ -331,6 +340,16 @@ export function layersPane(host: LayersHost): HTMLElement {
       host.set(`${BASE}.${id}.box`, r);
     }
     host.changed();
+  }
+
+  /**
+   * Mirrors a new bot picture when it faces left, so it faces the agent like the
+   * robot does. Returns a sentence for the note when it did.
+   */
+  async function turnToFace(source: Blob | string): Promise<string> {
+    const facing = await guessFacing(source).catch(() => "front" as const);
+    host.set(`${BASE}.bot.flip`, facing === "left");
+    return facing === "left" ? " It faced left, so it was turned around to face the agent like the robot. Untick “Mirror it” to undo." : "";
   }
 
   function currentOwn(path: string): unknown {
@@ -401,6 +420,7 @@ export function layersPane(host: LayersHost): HTMLElement {
         }
         const saved = await host.upload(toSend);
         host.set(`${BASE}.${layer.id}.image`, saved);
+        if (layer.id === "bot") message += await turnToFace(toSend);
         selected = layer.id;
         host.changed();
         notes[layer.id] = { text: message, tone };
@@ -415,10 +435,14 @@ export function layersPane(host: LayersHost): HTMLElement {
     const example = document.createElement("button");
     example.textContent = `Try the ${layer.exampleName}`;
     example.className = "link";
-    example.addEventListener("click", () => {
+    example.addEventListener("click", async () => {
       host.set(`${BASE}.${layer.id}.image`, layer.example);
       selected = layer.id;
       delete notes[layer.id];
+      if (layer.id === "bot") {
+        const turned = await turnToFace(layer.example);
+        if (turned) notes[layer.id] = { text: turned.trim(), tone: "ok" };
+      }
       host.changed();
       void refresh();
     });
@@ -556,7 +580,27 @@ export function layersPane(host: LayersHost): HTMLElement {
     mouthHelp.className = "help";
     mouthHelp.textContent =
       "The light blinks while AVA talks. Drag the Mouth box on the preview onto the mascot's mouth. No mouth, like a bird? Put it just under the beak, or untick it.";
-    return [placementSliders(), row, mouthHelp];
+    const flipRow = document.createElement("label");
+    flipRow.className = "layer-check";
+    const flip = document.createElement("input");
+    flip.type = "checkbox";
+    flip.checked = data.bot.flip;
+    flip.addEventListener("change", () => {
+      host.set(`${BASE}.bot.flip`, flip.checked);
+      host.changed();
+      void refresh();
+    });
+    flipRow.append(flip, document.createTextNode(" Mirror it (the robot faces right, toward the agent)"));
+    const show = range(
+      "Shows from the top",
+      data.bot.show,
+      0.3,
+      1,
+      0.05,
+      `${BASE}.bot.show`,
+      "How much of the picture shows above the desk. 0.6 is from the middle up, like the robot; 1 is the whole picture.",
+    );
+    return [flipRow, show, placementSliders(), row, mouthHelp];
   }
 
   /**

@@ -131,7 +131,7 @@ const SceneScreenFields = z.object({
 export const SCENE_PRESETS: Record<string, Record<string, unknown>> = {
   "irs-example": {
     image: "/ava-scene-irs.jpg",
-    aspectRatio: 1320 / 744,
+    aspectRatio: 1670 / 942,
     avaBox: { left: 19.3, top: 15, width: 23.3, height: 21 },
     callerBox: { left: 70.8, top: 16.1, width: 21.2, height: 10.4 },
     avaTitleBox: { left: 23.4, top: 10, width: 15.4, height: 4 },

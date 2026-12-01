@@ -137,13 +137,14 @@ const SceneBotLayer = z.object({
    */
   mouth: z
     .object({
-      enabled: z.boolean().default(true),
+      /** Off until someone places it: a mascot's mouth (or beak) is never where the robot's was. */
+      enabled: z.boolean().default(false),
       left: z.number().min(-50).max(150).default(54),
       top: z.number().min(-50).max(150).default(44.5),
       width: z.number().min(1).max(200).default(25),
       height: z.number().min(1).max(200).default(11.9),
     })
-    .default({ enabled: true, left: 54, top: 44.5, width: 25, height: 11.9 }),
+    .default({ enabled: false, left: 54, top: 44.5, width: 25, height: 11.9 }),
 });
 
 const SceneLayers = z.object({

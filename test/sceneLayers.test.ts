@@ -28,7 +28,7 @@ describe("scene layers", () => {
     const { layers } = loadScreen(tempShow(), "t").scene;
     expect([layers.tv.image, layers.headsetLogo.image, layers.bot.image]).toEqual(["", "", ""]);
     expect(layers.bot).toMatchObject({ plate: "/scene-layers/robot-plate.jpg", foreground: "/scene-layers/robot-foreground.webp" });
-    expect(layers.bot.mouth.enabled).toBe(true);
+    expect(layers.bot.mouth.enabled).toBe(false);
   });
 
   it("uses the IRS scene's own cut-outs with that preset, in the same places", () => {

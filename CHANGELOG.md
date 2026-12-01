@@ -14,6 +14,8 @@ Versions follow [semantic versioning](https://semver.org/): while we are on 0.x,
 
 - The `speakers` sound wave now sits at the left of each bubble's heading, in place of the painted icon (AVA's bars, the caller's phone), at the size of AVA's icon. It rests in the icon's shape and moves while that side talks. Nothing is drawn to the right of the headings anymore.
 
+- Scene layers: pictures without a real transparent background (a JPG, or a logo on white or on a painted checkerboard) get their plain background removed automatically on upload for the headset logo and the bot, with a "Remove its background" button for a picture already in use. Each layer card lists what makes a good picture, and the bot has Size, Left/right and Up/down sliders. A custom bot's light mouth is now off until it is placed, and sits behind the laptop like the bot.
+
 ## [0.1.0] - 2026-11-30
 
 First tagged release: everything merged to `main` from the pilot PRs.

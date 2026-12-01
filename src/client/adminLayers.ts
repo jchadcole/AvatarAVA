@@ -5,7 +5,8 @@
  * the draft show.json like every other tab, so Save puts it live on the kiosks
  * and the change log can roll it back.
  */
-import { fittedRect, within, type Box } from "./sceneMath.ts";
+import { guessFacing, hasTransparency, removeBackground } from "./cutout.ts";
+import { botMouth, botRects, flipSpan, mouthInPicture, visibleSpan, type Box } from "./sceneMath.ts";
 
 type Json = Record<string, unknown>;
 
@@ -20,7 +21,7 @@ interface PreviewScene {
   layers: {
     tv: { image: string; box: Box; mask: string; fit: string; color: string; softness: number };
     headsetLogo: { image: string; box: Box; backing: string; size: number };
-    bot: { image: string; box: Box; plate: string; foreground: string; mouth: Box & { enabled: boolean } };
+    bot: { image: string; box: Box; plate: string; foreground: string; flip: boolean; show: number; mouth: Box & { enabled: boolean } };
   };
 }
 
@@ -39,37 +40,78 @@ export interface LayersHost {
   set(path: string, value: unknown): void;
   changed(): void;
   api<T>(method: string, url: string, body?: unknown): Promise<T>;
-  upload(file: File): Promise<string>;
+  upload(file: Blob): Promise<string>;
 }
 
 type LayerId = "tv" | "headsetLogo" | "bot";
 type Handle = LayerId | "mouth";
 
-const LAYERS: { id: LayerId; title: string; what: string; example: string; exampleName: string }[] = [
+interface LayerInfo {
+  id: LayerId;
+  title: string;
+  what: string;
+  /** What makes a good picture for this layer, shown on its card. */
+  tips: string[];
+  example: string;
+  exampleName: string;
+  /** Layers that need a see-through background, and how to clean one up. */
+  cutout?: { maxSize: number; everywhere: boolean };
+}
+
+const LAYERS: LayerInfo[] = [
   {
     id: "tv",
     title: "TV screen",
     what: "The picture on the TV behind the agents, e.g. the agency's own screen or seal. People in front of the TV stay in front.",
+    tips: [
+      "Landscape, about 2:1 (e.g. 1600 × 800 px). Other shapes are cropped (cover) or bordered with the screen color (contain).",
+      "JPG, PNG or WebP, under 2 MB. No transparency needed.",
+      "A bold logo or seal on a solid color reads best: the TV is in the background and slightly blurred.",
+      "For a logo on white, pick contain and set the screen color to match its background.",
+    ],
     example: "/scene-layers/examples/tv-agency.jpg",
     exampleName: "example agency screen",
   },
   {
     id: "headsetLogo",
     title: "Agent's headset logo",
-    what: "The logo on the live agent's headset, e.g. the agency's call-center technology. A square logo works best.",
+    what: "The logo on the live agent's headset, e.g. the agency's call-center technology.",
+    tips: [
+      "Square, 512 × 512 px, PNG or WebP with a transparent background.",
+      "It shows about 40 px wide on the kiosk, so use the symbol alone (no words) in one or two strong colors.",
+      "A JPG, or a picture with a white or checkerboard background, has no real transparency: with the box below ticked, the background is removed for you.",
+    ],
     example: "/scene-layers/examples/headset-logo.png",
     exampleName: "example logo",
+    cutout: { maxSize: 512, everywhere: true },
   },
   {
     id: "bot",
     title: "The bot",
-    what: "Replaces the orange robot, e.g. with the agency's mascot. Use a PNG with a transparent background. It stands behind the laptop, and the light mouth follows it.",
+    what: "Replaces the orange robot, e.g. with the agency's mascot. It stands behind the laptop, and the light mouth follows it.",
+    tips: [
+      "Almost any picture works: JPG or PNG, any size. A plain background (white, gray or a fake checkerboard) is removed for you, the empty edges are trimmed, and the mascot is fitted into the robot's spot, standing on the desk. Then use the sliders.",
+      "Like the robot, it shows from about the middle up, the rest behind the desk, at the robot's size. A mascot facing left is turned around to face the agent. Change either below.",
+      "Best results: the whole mascot on a plain background that's a different color from the mascot. At least 800 px tall.",
+      "Avoid photos with a room or scenery behind the mascot, a floor or a shadow under it, or other things in the picture: the background can't be removed from those.",
+      "A PNG that already has a transparent background is used as is.",
+    ],
     example: "/scene-layers/examples/mascot-bird.png",
     exampleName: "example mascot",
+    cutout: { maxSize: 1400, everywhere: false },
   },
 ];
 
+/** Whether each picture already shown has a see-through background, by its URL. */
+const seeThrough = new Map<string, Promise<boolean>>();
+function checkSeeThrough(url: string): Promise<boolean> {
+  if (!seeThrough.has(url)) seeThrough.set(url, hasTransparency(url).catch(() => true));
+  return seeThrough.get(url)!;
+}
+
 const BASE = "screen.scene.layers";
+/** Where the scene's own robot stands (screen.scene.layers.bot.box's default); the bot's sliders start from it. */
+const DEFAULT_BOT_BOX: Box = { left: 2.24, top: 25.37, width: 22.9, height: 58.4 };
 
 export function layersPane(host: LayersHost): HTMLElement {
   const wrap = document.createElement("div");
@@ -100,6 +142,8 @@ export function layersPane(host: LayersHost): HTMLElement {
 
   let preview: Preview | null = null;
   let selected: Handle = "bot";
+  /** Per layer: clean up a plain background on upload (on unless unticked). */
+  const autoClean: Partial<Record<LayerId, boolean>> = {};
   /** Each card's last message (upload done, a warning), kept when the cards are redrawn. */
   const notes: Partial<Record<LayerId, { text: string; tone: string }>> = {};
   let seq = 0;
@@ -145,8 +189,11 @@ export function layersPane(host: LayersHost): HTMLElement {
       parts.push(box);
     }
     if (bot.image) {
-      const pic = img(bot.image, "lp-bot", bot.box);
-      parts.push(pic);
+      // Placed once the picture loads (see placeBot): its shape sets its size.
+      const holder = el("div", "lp-bot", bot.box);
+      holder.style.visibility = "hidden";
+      holder.append(img(bot.image, "", null));
+      parts.push(holder);
       if (bot.foreground) parts.push(img(bot.foreground, "lp-front", null));
     }
     if (logo.image) {
@@ -170,17 +217,11 @@ export function layersPane(host: LayersHost): HTMLElement {
       if (!data.image) continue;
       parts.push(handle(layer.id, data.box, layer.title));
     }
-    if (bot.image && bot.mouth.enabled) {
-      const pic = parts.find((p) => p.classList.contains("lp-bot")) as HTMLImageElement | undefined;
-      const placeMouth = () => {
-        if (!preview || !pic?.naturalWidth) return;
-        const drawn = fittedRect(preview.scene.layers.bot.box, pic.naturalWidth / pic.naturalHeight, scene.aspectRatio);
-        const mouth = handle("mouth", within(drawn, preview.scene.layers.bot.mouth), "Mouth", drawn);
-        frame.querySelector('[data-handle="mouth"]')?.remove();
-        frame.append(mouth);
-      };
-      if (pic?.complete) queueMicrotask(placeMouth);
-      else pic?.addEventListener("load", placeMouth, { once: true });
+    if (bot.image) {
+      const pic = parts.find((p) => p.classList.contains("lp-bot"))?.querySelector("img");
+      const place = () => placeBot(pic!);
+      if (pic?.complete) queueMicrotask(place);
+      else pic?.addEventListener("load", place, { once: true });
     } else if (!bot.image && scene.mouth.enabled) {
       // The built-in robot's mouth, shown for reference only.
       const mouth = el("div", "lp-mouth-ref", scene.mouth);
@@ -194,6 +235,19 @@ export function layersPane(host: LayersHost): HTMLElement {
       size *= 0.96;
       title.style.fontSize = `${size}cqw`;
     }
+  }
+
+  /** Sizes the custom bot from its picture's shape, as on the kiosk, and puts the mouth's handle on it. */
+  function placeBot(pic: HTMLImageElement): void {
+    if (!preview || !pic.naturalWidth || !pic.isConnected) return;
+    const bot = preview.scene.layers.bot;
+    const span = flipSpan(visibleSpan(pic, bot.show), bot.flip);
+    const { visible, picture } = botRects(bot.box, pic.naturalWidth / pic.naturalHeight, preview.scene.aspectRatio, bot.show, span);
+    const holder = pic.parentElement!;
+    Object.assign(holder.style, pct(visible), { visibility: "" });
+    Object.assign(pic.style, { height: `${100 / bot.show}%`, transform: bot.flip ? "scaleX(-1)" : "" });
+    frame.querySelector('[data-handle="mouth"]')?.remove();
+    if (bot.mouth.enabled) frame.append(handle("mouth", botMouth(picture, bot.mouth, bot.flip), "Mouth", picture));
   }
 
   /** A box you can drag to move, and resize from its bottom-right corner. */
@@ -226,14 +280,8 @@ export function layersPane(host: LayersHost): HTMLElement {
         const next = resizing
           ? { ...start.box, width: Math.max(0.5, start.box.width + dx), height: Math.max(0.5, start.box.height + dy) }
           : { ...start.box, left: start.box.left + dx, top: start.box.top + dy };
-        if (id === "mouth" && parent) {
-          setBox(id, {
-            left: ((next.left - parent.left) / parent.width) * 100,
-            top: ((next.top - parent.top) / parent.height) * 100,
-            width: (next.width / parent.width) * 100,
-            height: (next.height / parent.height) * 100,
-          });
-        } else setBox(id, next);
+        if (id === "mouth" && parent) setBox(id, mouthInPicture(parent, next, preview!.scene.layers.bot.flip));
+        else setBox(id, next);
         Object.assign(h.style, pct(next));
         if (id !== "mouth") reflow(id, next);
       };
@@ -255,7 +303,9 @@ export function layersPane(host: LayersHost): HTMLElement {
       if (!delta) return;
       e.preventDefault();
       const b = id === "mouth" ? preview!.scene.layers.bot.mouth : currentBox(id);
-      setBox(id, { ...b, left: round(b.left + delta[0]), top: round(b.top + delta[1]) });
+      // The mouth is kept in the unflipped picture's terms, so left is right when the bot is mirrored.
+      const dx = id === "mouth" && preview!.scene.layers.bot.flip ? -delta[0] : delta[0];
+      setBox(id, { ...b, left: round(b.left + dx), top: round(b.top + delta[1]) });
       draw();
       drawCards();
       (frame.querySelector(`[data-handle="${id}"]`) as HTMLElement | null)?.focus();
@@ -267,8 +317,10 @@ export function layersPane(host: LayersHost): HTMLElement {
   function reflow(id: LayerId, box: Box): void {
     const cls = { tv: "lp-tv", headsetLogo: "lp-logo", bot: "lp-bot" }[id];
     const node = frame.querySelector<HTMLElement>(`.${cls}`);
-    if (node) Object.assign(node.style, pct(box));
-    if (id === "bot") frame.querySelector('[data-handle="mouth"]')?.remove();
+    if (id === "bot") {
+      const pic = node?.querySelector("img");
+      if (pic) placeBot(pic);
+    } else if (node) Object.assign(node.style, pct(box));
   }
 
   function currentBox(id: Handle): Box {
@@ -290,6 +342,16 @@ export function layersPane(host: LayersHost): HTMLElement {
     host.changed();
   }
 
+  /**
+   * Mirrors a new bot picture when it faces left, so it faces the agent like the
+   * robot does. Returns a sentence for the note when it did.
+   */
+  async function turnToFace(source: Blob | string): Promise<string> {
+    const facing = await guessFacing(source).catch(() => "front" as const);
+    host.set(`${BASE}.bot.flip`, facing === "left");
+    return facing === "left" ? " It faced left, so it was turned around to face the agent like the robot. Untick “Mirror it” to undo." : "";
+  }
+
   function currentOwn(path: string): unknown {
     return get(host.show(), `${BASE}.${path}`) ?? {};
   }
@@ -301,7 +363,7 @@ export function layersPane(host: LayersHost): HTMLElement {
     cards.replaceChildren(...LAYERS.map((layer) => card(layer)));
   }
 
-  function card(layer: (typeof LAYERS)[number]): HTMLElement {
+  function card(layer: LayerInfo): HTMLElement {
     const data = preview!.scene.layers[layer.id];
     const own = get(host.show(), `${BASE}.${layer.id}.image`);
     const card = document.createElement("section");
@@ -337,15 +399,31 @@ export function layersPane(host: LayersHost): HTMLElement {
       note.dataset.tone = "";
       delete notes[layer.id];
       try {
-        const warning = layer.id === "bot" ? await transparencyWarning(picked) : "";
-        const saved = await host.upload(picked);
+        let toSend: Blob = picked;
+        let message = "Uploaded. Drag it into place on the preview, then Save to put it on the kiosks.";
+        let tone = "ok";
+        if (layer.cutout && !(await hasTransparency(picked).catch(() => true))) {
+          if (autoClean[layer.id] !== false) {
+            note.textContent = "No transparent background in this picture: removing it…";
+            try {
+              const cleaned = await removeBackground(picked, layer.cutout);
+              toSend = cleaned.blob;
+              message = `This picture had no transparent background (${describeType(picked)}), so its plain background was removed. Check the edges on the preview; untick the box and upload again to keep the original.`;
+            } catch (err) {
+              message = `Uploaded, but it has no transparent background and will show as a rectangle. ${(err as Error).message}`;
+              tone = "warn";
+            }
+          } else {
+            message = `Uploaded as is. It has no transparent background (${describeType(picked)}), so it will show as a rectangle.`;
+            tone = "warn";
+          }
+        }
+        const saved = await host.upload(toSend);
         host.set(`${BASE}.${layer.id}.image`, saved);
+        if (layer.id === "bot") message += await turnToFace(toSend);
         selected = layer.id;
         host.changed();
-        notes[layer.id] = {
-          text: warning || "Uploaded. Drag it into place on the preview, then Save to put it on the kiosks.",
-          tone: warning ? "warn" : "ok",
-        };
+        notes[layer.id] = { text: message, tone };
         await refresh();
       } catch (err) {
         notes[layer.id] = { text: (err as Error).message, tone: "error" };
@@ -357,10 +435,14 @@ export function layersPane(host: LayersHost): HTMLElement {
     const example = document.createElement("button");
     example.textContent = `Try the ${layer.exampleName}`;
     example.className = "link";
-    example.addEventListener("click", () => {
+    example.addEventListener("click", async () => {
       host.set(`${BASE}.${layer.id}.image`, layer.example);
       selected = layer.id;
       delete notes[layer.id];
+      if (layer.id === "bot") {
+        const turned = await turnToFace(layer.example);
+        if (turned) notes[layer.id] = { text: turned.trim(), tone: "ok" };
+      }
       host.changed();
       void refresh();
     });
@@ -381,7 +463,61 @@ export function layersPane(host: LayersHost): HTMLElement {
     note.textContent = notes[layer.id]?.text ?? "";
     note.dataset.tone = notes[layer.id]?.tone ?? "";
 
-    card.append(h, what, state, actions, note);
+    const tips = document.createElement("details");
+    tips.className = "layer-tips";
+    const summary = document.createElement("summary");
+    summary.textContent = "Best picture for this";
+    const list = document.createElement("ul");
+    for (const tip of layer.tips) {
+      const li = document.createElement("li");
+      li.textContent = tip;
+      list.append(li);
+    }
+    tips.append(summary, list);
+    tips.open = !data.image;
+
+    card.append(h, what, tips, state, actions);
+    if (layer.cutout) {
+      const row = document.createElement("label");
+      row.className = "layer-check";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = autoClean[layer.id] !== false;
+      box.addEventListener("change", () => (autoClean[layer.id] = box.checked));
+      row.append(box, document.createTextNode(" Remove a plain background automatically when the picture has no transparency"));
+      card.append(row);
+      // The picture in use: say so if it has no see-through background, and offer to fix it.
+      if (data.image && layer.cutout) {
+        const cutout = layer.cutout;
+        void checkSeeThrough(data.image).then((ok) => {
+          if (ok || !card.isConnected) return;
+          const warn = document.createElement("div");
+          warn.className = "layer-warn";
+          const text = document.createElement("p");
+          text.textContent = "This picture has no transparent background, so it shows as a rectangle on the kiosk.";
+          const fix = document.createElement("button");
+          fix.textContent = "Remove its background";
+          fix.addEventListener("click", async () => {
+            fix.disabled = true;
+            text.textContent = "Removing the background…";
+            try {
+              const cleaned = await removeBackground(data.image, cutout);
+              const saved = await host.upload(cleaned.blob);
+              host.set(`${BASE}.${layer.id}.image`, saved);
+              host.changed();
+              notes[layer.id] = { text: "Background removed. Check the edges on the preview, then Save.", tone: "ok" };
+              await refresh();
+            } catch (err) {
+              text.textContent = (err as Error).message;
+              fix.disabled = false;
+            }
+          });
+          warn.append(text, fix);
+          note.before(warn);
+        });
+      }
+    }
+    card.append(note);
     if (data.image) card.append(numbers(layer.id, data.box), ...extras(layer.id));
     card.addEventListener("focusin", () => {
       selected = layer.id;
@@ -439,8 +575,93 @@ export function layersPane(host: LayersHost): HTMLElement {
       host.changed();
       void refresh();
     });
-    row.append(check, document.createTextNode(" Light mouth on the bot (drag the Mouth box onto its face)"));
-    return [row];
+    row.append(check, document.createTextNode(" Light mouth on the bot"));
+    const mouthHelp = document.createElement("p");
+    mouthHelp.className = "help";
+    mouthHelp.textContent =
+      "The light blinks while AVA talks. Drag the Mouth box on the preview onto the mascot's mouth. No mouth, like a bird? Put it just under the beak, or untick it.";
+    const flipRow = document.createElement("label");
+    flipRow.className = "layer-check";
+    const flip = document.createElement("input");
+    flip.type = "checkbox";
+    flip.checked = data.bot.flip;
+    flip.addEventListener("change", () => {
+      host.set(`${BASE}.bot.flip`, flip.checked);
+      host.changed();
+      void refresh();
+    });
+    flipRow.append(flip, document.createTextNode(" Mirror it (the robot faces right, toward the agent)"));
+    const show = range(
+      "Shows from the top",
+      data.bot.show,
+      0.3,
+      1,
+      0.05,
+      `${BASE}.bot.show`,
+      "How much of the picture shows above the desk. 0.6 is from the middle up, like the robot; 1 is the whole picture.",
+    );
+    return [flipRow, show, placementSliders(), row, mouthHelp];
+  }
+
+  /**
+   * Size and position sliders for the bot, so it can be placed without dragging.
+   * Size grows or shrinks it around the spot where it stands (its bottom middle),
+   * so it stays on the desk.
+   */
+  function placementSliders(): HTMLElement {
+    const wrap = document.createElement("div");
+    wrap.className = "layer-sliders";
+    const base = DEFAULT_BOT_BOX;
+    const box = () => preview!.scene.layers.bot.box;
+    const now = box();
+    const values = {
+      size: Math.round((now.height / base.height) * 100),
+      x: Math.round((now.left + now.width / 2 - (base.left + base.width / 2)) * 10) / 10,
+      y: Math.round((now.top + now.height - (base.top + base.height)) * 10) / 10,
+    };
+    const apply = () => {
+      const scale = values.size / 100;
+      const width = base.width * scale;
+      const height = base.height * scale;
+      const centerX = base.left + base.width / 2 + values.x;
+      const bottom = base.top + base.height + values.y;
+      setBox("bot", { left: centerX - width / 2, top: bottom - height, width, height });
+      draw();
+    };
+    const slider = (label: string, key: keyof typeof values, min: number, max: number, step: number, unit: string) => {
+      const row = document.createElement("label");
+      row.className = "layer-slider";
+      const name = document.createElement("span");
+      name.textContent = label;
+      const input = document.createElement("input");
+      input.type = "range";
+      Object.assign(input, { min: String(min), max: String(max), step: String(step), value: String(values[key]) });
+      const out = document.createElement("output");
+      out.textContent = `${values[key]}${unit}`;
+      input.addEventListener("input", () => {
+        values[key] = Number(input.value);
+        out.textContent = `${values[key]}${unit}`;
+        apply();
+      });
+      input.addEventListener("change", () => drawCards());
+      row.append(name, input, out);
+      return row;
+    };
+    const reset = document.createElement("button");
+    reset.className = "link";
+    reset.textContent = "Put it back in the robot's spot";
+    reset.addEventListener("click", () => {
+      setBox("bot", { ...base });
+      draw();
+      drawCards();
+    });
+    wrap.append(
+      slider("Size", "size", 40, 160, 1, "%"),
+      slider("Left / right", "x", -15, 40, 0.5, ""),
+      slider("Up / down", "y", -30, 15, 0.5, ""),
+      reset,
+    );
+    return wrap;
   }
 
   function select(label: string, options: string[], value: string, path: string, help: string): HTMLElement {
@@ -526,28 +747,16 @@ function labelled(text: string, help: string): HTMLElement {
   return wrap;
 }
 
-function describe(value: string, layer: (typeof LAYERS)[number]): string {
+function describe(value: string, layer: LayerInfo): string {
   if (value === layer.example) return `the ${layer.exampleName}`;
   if (value.startsWith("uploads/")) return "your uploaded picture";
   return value || "the default";
 }
 
-/** A bot picture with no see-through pixels will show as a rectangle; say so. */
-async function transparencyWarning(file: File): Promise<string> {
-  try {
-    const bitmap = await createImageBitmap(file);
-    const size = 64;
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = size;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return "";
-    ctx.drawImage(bitmap, 0, 0, size, size);
-    const pixels = ctx.getImageData(0, 0, size, size).data;
-    for (let i = 3; i < pixels.length; i += 4) if (pixels[i] < 250) return "";
-    return "Uploaded, but this picture has no transparent background, so it will show as a rectangle. A PNG with the background removed looks best.";
-  } catch {
-    return "";
-  }
+/** "a JPG" or "a PNG", for messages about a picture's background. */
+function describeType(file: File): string {
+  const type = file.type.split("/")[1]?.toUpperCase().replace("JPEG", "JPG") || "picture";
+  return `a ${type}`;
 }
 
 function get(obj: unknown, path: string): unknown {

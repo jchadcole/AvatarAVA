@@ -548,9 +548,15 @@ textarea.invalid {
 }
 
 .lp-bot {
-  object-fit: contain;
-  object-position: 50% 100%;
+  overflow: hidden;
   pointer-events: none;
+}
+
+.lp-bot img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
 }
 
 .lp-logo {
@@ -731,4 +737,58 @@ textarea.invalid {
 
 .layer-actions .link {
   padding: 0;
+}
+
+.layer-tips {
+  margin: 6px 0;
+  font-size: 13px;
+}
+
+.layer-tips summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.layer-tips ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.layer-tips li {
+  margin: 3px 0;
+}
+
+.layer-warn {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--error);
+  font-size: 13px;
+}
+
+.layer-warn p {
+  margin: 0 0 6px;
+}
+
+.layer-sliders {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.layer-slider {
+  display: grid;
+  grid-template-columns: 90px 1fr 48px;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.layer-slider input {
+  padding: 0;
+}
+
+.layer-slider output {
+  text-align: right;
+  color: var(--muted);
 }

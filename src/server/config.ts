@@ -132,18 +132,30 @@ const SceneBotLayer = z.object({
   /** What stands in front of the robot (laptop, desk, plants), cut out, so a custom bot sits behind it. "" for none. */
   foreground: z.string().default("/scene-layers/robot-foreground.webp"),
   /**
-   * The light mouth on a custom bot, in percent of the bot as drawn (the image fits
-   * inside the box, standing on its bottom edge), so it moves and scales with the bot.
+   * Mirror the picture left to right, so the bot faces the same way as the
+   * robot (toward the agent). Set when a picture is uploaded, from the way it faces.
+   */
+  flip: z.boolean().default(false),
+  /**
+   * How much of the picture shows, from the top, 0.2..1: like the robot, a custom
+   * bot shows from about the middle up, the rest behind the desk. That part is
+   * sized to the box, so the bot comes out the robot's size.
+   */
+  show: z.number().min(0.2).max(1).default(0.6),
+  /**
+   * The light mouth on a custom bot, in percent of the whole picture as it would
+   * be drawn unflipped, so it moves, scales and mirrors with the bot.
    */
   mouth: z
     .object({
-      enabled: z.boolean().default(true),
+      /** Off until someone places it: a mascot's mouth (or beak) is never where the robot's was. */
+      enabled: z.boolean().default(false),
       left: z.number().min(-50).max(150).default(54),
       top: z.number().min(-50).max(150).default(44.5),
       width: z.number().min(1).max(200).default(25),
       height: z.number().min(1).max(200).default(11.9),
     })
-    .default({ enabled: true, left: 54, top: 44.5, width: 25, height: 11.9 }),
+    .default({ enabled: false, left: 54, top: 44.5, width: 25, height: 11.9 }),
 });
 
 const SceneLayers = z.object({

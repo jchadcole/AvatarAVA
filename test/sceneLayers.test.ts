@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { loadScreen } from "../src/server/config.ts";
 import { describeChanges } from "../src/server/profiles.ts";
 import { assetUrl, saveUpload, sceneForKiosk, UploadError } from "../src/server/sceneAssets.ts";
+import { botMouth, botRects, mouthInPicture } from "../src/client/sceneMath.ts";
 
 const showsDir = path.join(import.meta.dirname, "..", "shows");
 const publicDir = path.join(import.meta.dirname, "..", "public");
@@ -28,7 +29,7 @@ describe("scene layers", () => {
     const { layers } = loadScreen(tempShow(), "t").scene;
     expect([layers.tv.image, layers.headsetLogo.image, layers.bot.image]).toEqual(["", "", ""]);
     expect(layers.bot).toMatchObject({ plate: "/scene-layers/robot-plate.jpg", foreground: "/scene-layers/robot-foreground.webp" });
-    expect(layers.bot.mouth.enabled).toBe(true);
+    expect(layers.bot.mouth.enabled).toBe(false);
   });
 
   it("uses the IRS scene's own cut-outs with that preset, in the same places", () => {
@@ -99,5 +100,43 @@ describe("scene layers in the change log", () => {
       "Scene layers: TV screen place",
       "Scene layers: bot picture",
     ]);
+  });
+});
+
+describe("custom bot placement", () => {
+  const box = { left: 2.24, top: 25.37, width: 22.9, height: 58.4 };
+  const ar = 16 / 9;
+
+  it("defaults to showing the top 60%, unflipped", () => {
+    const { layers } = loadScreen(tempShow(), "t").scene;
+    expect(layers.bot.show).toBe(0.6);
+    expect(layers.bot.flip).toBe(false);
+  });
+
+  it("makes a tall bot as tall as the robot's box, standing on the desk", () => {
+    const { visible, picture } = botRects(box, 0.4, ar, 0.6);
+    expect(visible.height).toBeCloseTo(box.height);
+    expect(visible.top + visible.height).toBeCloseTo(box.top + box.height);
+    expect(picture.height).toBeCloseTo(box.height / 0.6);
+    expect(visible.left + visible.width / 2).toBeCloseTo(box.left + box.width / 2);
+  });
+
+  it("keeps a wide bot to the box's width, counting only what can be seen", () => {
+    const span = { from: 0.1, to: 0.6 };
+    const { visible } = botRects(box, 1, ar, 0.6, span);
+    expect(visible.width * 0.5).toBeCloseTo(box.width);
+    expect(visible.height).toBeLessThan(box.height);
+    // What can be seen is centered on the box.
+    expect(visible.left + visible.width * 0.35).toBeCloseTo(box.left + box.width / 2);
+  });
+
+  it("mirrors the mouth with the picture and back", () => {
+    const picture = { left: 10, top: 20, width: 20, height: 40 };
+    const mouth = { left: 60, top: 30, width: 20, height: 10 };
+    const flipped = botMouth(picture, mouth, true);
+    expect(flipped.left).toBeCloseTo(10 + 0.2 * 20);
+    const back = mouthInPicture(picture, flipped, true);
+    expect(back.left).toBeCloseTo(60);
+    expect(back.top).toBeCloseTo(30);
   });
 });

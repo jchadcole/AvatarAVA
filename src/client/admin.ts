@@ -542,7 +542,7 @@ function sceneLayersPane(): HTMLElement {
     set: (path, value) => set(draft!.show, path, value),
     changed: updateSaveBar,
     api,
-    upload: async (file) => {
+    upload: async (file: Blob) => {
       const res = await fetch(`/api/admin/profiles/${encodeURIComponent(name)}/assets`, {
         method: "POST",
         headers: { "X-CSRF-Token": csrfToken, "Content-Type": file.type || "application/octet-stream" },

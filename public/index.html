@@ -54,13 +54,14 @@
         <img id="scene-image" alt="" />
         <!-- Agency layers from the admin page (screen.scene.layers); hidden unless set. -->
         <div class="scene-layer" id="layer-tv" hidden><img alt="" /></div>
-        <img class="scene-layer" id="layer-bot" alt="" hidden />
-        <img class="scene-layer" id="layer-foreground" alt="" hidden />
+        <div class="scene-layer" id="layer-bot" hidden><img alt="" /></div>
         <div class="scene-layer" id="layer-logo" hidden><img alt="" /></div>
         <canvas id="scene-wave" aria-hidden="true"></canvas>
         <canvas id="scene-wave-ava" aria-hidden="true" hidden></canvas>
         <canvas id="scene-wave-caller" aria-hidden="true" hidden></canvas>
         <canvas id="scene-mouth" aria-hidden="true"></canvas>
+        <!-- The laptop and desk in front of a custom bot, over its mouth light too. -->
+        <img class="scene-layer" id="layer-foreground" alt="" hidden />
         <div class="bubble-title" id="ava-title"></div>
         <div class="bubble-title" id="caller-title"></div>
         <div class="bubble" id="ava-bubble" aria-live="polite"><p></p></div>

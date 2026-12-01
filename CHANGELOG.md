@@ -12,6 +12,8 @@ Versions follow [semantic versioning](https://semver.org/): while we are on 0.x,
 
 - Scene layers for the image scene, on the admin page's new **Scene layers** tab: upload an agency's TV picture, the live agent's headset logo and a bot (e.g. a mascot with a transparent background, which stands behind the laptop with the light mouth following it), set the bot's name on screen, and drag each into place on a live preview. Saving puts it on the kiosks, the change log names each layer change, and rollback restores it. With no pictures set, both scenes are unchanged.
 
+- The `speakers` sound wave now sits at the left of each bubble's heading, in place of the painted icon (AVA's bars, the caller's phone), at the size of AVA's icon. It rests in the icon's shape and moves while that side talks. Nothing is drawn to the right of the headings anymore.
+
 ## [0.1.0] - 2026-11-30
 
 First tagged release: everything merged to `main` from the pilot PRs.

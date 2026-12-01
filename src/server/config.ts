@@ -34,8 +34,8 @@ const SceneWave = z.object({
    * How the wave looks: "bars" is one group of glowing bars in the box below that
    * moves with whoever is talking; "line" is a glowing call line across lineBox
    * that ripples toward the listener, tinted by who is talking; "speakers" puts a
-   * small wave in each bubble's heading (avaSpot, callerSpot) that moves only
-   * while that side talks.
+   * small wave at the left of each bubble's heading (avaSpot, callerSpot), in
+   * place of the icon painted there, that moves only while that side talks.
    */
   style: z.enum(["bars", "line", "speakers"]).default("bars"),
   left: z.number().min(0).max(100).default(52.45),
@@ -50,9 +50,18 @@ const SceneWave = z.object({
   glowColor: z.string().default("#4d9fff"),
   /** The "line" style's box, in percent of the picture; the line runs across its middle. */
   lineBox: SceneBox.default({ left: 38.4, top: 63, width: 37.6, height: 12 }),
-  /** The "speakers" style's two small waves, at the right end of each bubble's heading. */
-  avaSpot: SceneBox.default({ left: 39.2, top: 10.2, width: 3.6, height: 3.9 }),
-  callerSpot: SceneBox.default({ left: 88.3, top: 10.6, width: 3.8, height: 4 }),
+  /**
+   * The "speakers" style's two small waves, left of each bubble's heading, each the
+   * size of AVA's painted bars icon. They sit over the painted icons (the phone and
+   * the bars) and hide them under spotBacking, the bubble's own white.
+   */
+  avaSpot: SceneBox.default({ left: 19.22, top: 9.7, width: 3.43, height: 4.95 }),
+  callerSpot: SceneBox.default({ left: 70.27, top: 10.49, width: 3.43, height: 4.95 }),
+  spotBacking: z.string().default("#fefefe"),
+  /** The small waves' resting bar heights (shaped like the painted icon), spacing and bar width, as fractions of the spot. */
+  spotBars: z.array(z.number().min(0).max(1)).min(1).default([0.2, 0.6, 0.4, 0.88, 0.6, 0.2]),
+  spotSpacing: z.number().positive().default(0.16),
+  spotBarWidth: z.number().positive().default(0.085),
   /** Each side's color, for the "line" tint and the "speakers" bars. */
   avaColor: z.string().default("#ff5a1f"),
   callerColor: z.string().default("#2f5bff"),
@@ -211,8 +220,8 @@ export const SCENE_PRESETS: Record<string, Record<string, unknown>> = {
       width: 9.2,
       height: 17.1,
       lineBox: { left: 37.9, top: 61.7, width: 37.9, height: 14 },
-      avaSpot: { left: 39.1, top: 10, width: 3.6, height: 4 },
-      callerSpot: { left: 88.2, top: 10.3, width: 4, height: 4.3 },
+      avaSpot: { left: 19.2, top: 9.41, width: 3.48, height: 5.01 },
+      callerSpot: { left: 70.3, top: 10.42, width: 3.43, height: 5.01 },
     },
     // The IRS scene's left side matches the robot scene's, so only its cut-outs differ.
     layers: {

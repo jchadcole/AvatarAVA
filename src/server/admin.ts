@@ -1,7 +1,9 @@
+import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import type { AdminAuth } from "./adminAuth.ts";
 import { ShowFile } from "./config.ts";
 import { ProfileError, type ProfileEdit, type ProfileStore, type RevisionAction } from "./profiles.ts";
+import { saveUpload, sceneForKiosk, UPLOAD_LIMIT_BYTES, UploadError } from "./sceneAssets.ts";
 
 /** What the admin API needs from the running kiosk server. */
 export interface AdminHost {
@@ -75,6 +77,45 @@ export function adminRouter(host: AdminHost, auth: AdminAuth): express.Router {
     res.json(apply(name, edit, "save", note));
   });
 
+  // ---- Scene pictures ----------------------------------------------------
+  //
+  // The admin page uploads agency pictures (TV image, headset logo, mascot) into
+  // the profile's assets/uploads/ folder, then saves their names in show.json like
+  // any other setting, so the change log and rollback cover them too.
+
+  router.post(
+    "/profiles/:name/assets",
+    express.raw({ type: () => true, limit: UPLOAD_LIMIT_BYTES }),
+    (req, res) => {
+      const name = String(req.params.name);
+      host.store.read(name); // the profile must exist
+      const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      res.status(201).json({ path: saveUpload(path.join(host.store.dir(name), "assets"), data) });
+    },
+  );
+
+  // A profile's pictures for the admin page's preview, active or not.
+  router.get("/profiles/:name/assets/*file", (req, res, next) => {
+    const name = String(req.params.name);
+    if (!host.store.exists(name)) return next();
+    const file = ([] as string[]).concat(req.params.file as string | string[]).join("/");
+    res.sendFile(file, { root: path.join(host.store.dir(name), "assets"), dotfiles: "deny" }, (err) => {
+      if (err && !res.headersSent) res.status(404).json({ error: "No such picture." });
+    });
+  });
+
+  /** The scene as a kiosk would draw it with these (unsaved) settings, for the admin page's preview. */
+  router.post("/profiles/:name/scene-preview", (req, res) => {
+    const name = String(req.params.name);
+    const files = host.store.preview(name, { show: req.body?.show });
+    const scene = files.show.screen.scene;
+    res.json({
+      scene: sceneForKiosk(scene, `/api/admin/profiles/${encodeURIComponent(name)}/assets`),
+      avaName: files.show.screen.avaName,
+      avatarName: files.show.avatarName,
+    });
+  });
+
   router.get("/profiles/:name/history", (req, res) => {
     res.json({ entries: host.store.history(String(req.params.name)) });
   });
@@ -113,8 +154,12 @@ export function adminRouter(host: AdminHost, auth: AdminAuth): express.Router {
   });
 
   router.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if ((err as { type?: string })?.type === "entity.too.large") {
+      res.status(413).json({ error: "That file is too big: pictures can be up to 15 MB." });
+      return;
+    }
     const message = err instanceof Error ? err.message : String(err);
-    if (err instanceof ProfileError || err instanceof StartError) {
+    if (err instanceof ProfileError || err instanceof StartError || err instanceof UploadError) {
       res.status(400).json({ error: message });
       return;
     }

@@ -1,4 +1,5 @@
 import { createFace, unlockAudio, voiceLevel, type Face, type Renderer } from "./faces.ts";
+import { fittedRect, within } from "./sceneMath.ts";
 
 type ServerMessage =
   | { type: "say"; text: string; audio: string }
@@ -67,6 +68,20 @@ interface SceneConfig {
   callerTitleColor: string;
   wave: SceneWave;
   mouth: SceneMouth;
+  layers: SceneLayers;
+}
+
+/** Agency pictures over the scene (screen.scene.layers); an image of "" leaves the scene as it is. */
+interface SceneLayers {
+  tv: { image: string; box: SceneBox; mask: string; fit: "cover" | "contain"; color: string; softness: number };
+  headsetLogo: { image: string; box: SceneBox; backing: string; size: number };
+  bot: {
+    image: string;
+    box: SceneBox;
+    plate: string;
+    foreground: string;
+    mouth: SceneBox & { enabled: boolean };
+  };
 }
 
 interface SceneMouth extends SceneBox {
@@ -487,7 +502,10 @@ function showScene(scene: SceneConfig, names: { avaName: string; avatarName: str
   frame.style.setProperty("--bubble-font", String(scene.fontSize));
   frame.style.setProperty("--ava-ink", scene.avaColor);
   frame.style.setProperty("--caller-ink", scene.callerColor);
-  $<HTMLImageElement>("scene-image").src = scene.image;
+  const bot = scene.layers.bot;
+  const customBot = Boolean(bot.image);
+  // A custom bot stands on the scene without its robot (the plate), when the scene has one.
+  setSrc($<HTMLImageElement>("scene-image"), customBot && bot.plate ? bot.plate : scene.image);
   const place = (id: string, box: SceneBox) =>
     Object.assign($(id).style, {
       left: `${box.left}%`,
@@ -501,9 +519,13 @@ function showScene(scene: SceneConfig, names: { avaName: string; avatarName: str
   const fill = (text: string) => text.replaceAll("{{avaName}}", names.avaName).replaceAll("{{avatarName}}", names.avatarName);
   setTitle("ava-title", fill(scene.avaTitle), scene.avaTitleColor, scene.avaTitleBox);
   setTitle("caller-title", fill(scene.callerTitle), scene.callerTitleColor, scene.callerTitleBox);
-  sceneMouth = scene.mouth.enabled ? scene.mouth : null;
-  $("scene-mouth").hidden = !scene.mouth.enabled;
-  if (scene.mouth.enabled) place("scene-mouth", scene.mouth);
+  placeLayers(scene.layers, place);
+  // The robot's light mouth; on a custom bot it follows the bot (see placeBotMouth).
+  const mouthOn = customBot ? bot.mouth.enabled && scene.mouth.enabled : scene.mouth.enabled;
+  sceneMouth = mouthOn ? scene.mouth : null;
+  $("scene-mouth").hidden = !mouthOn;
+  if (mouthOn && !customBot) place("scene-mouth", scene.mouth);
+  if (mouthOn && customBot) placeBotMouth(bot, scene.aspectRatio);
   sceneWave = scene.wave.enabled ? scene.wave : null;
   const style = scene.wave.enabled ? scene.wave.style : null;
   $("scene-wave").hidden = style !== "bars" && style !== "line";
@@ -517,6 +539,67 @@ function showScene(scene: SceneConfig, names: { avaName: string; avatarName: str
   }
   frame.append($("panel"));
   $("scene").hidden = false;
+}
+
+/** Sets an image's source only when it changes, so a live edit does not make it flicker. */
+function setSrc(img: HTMLImageElement, url: string): void {
+  if (img.getAttribute("src") !== url) img.src = url;
+}
+
+/** Shows or hides the agency layers (TV, headset logo, bot) and puts each in its box. */
+function placeLayers(layers: SceneLayers, place: (id: string, box: SceneBox) => void): void {
+  const tv = $("layer-tv");
+  tv.hidden = !layers.tv.image;
+  if (layers.tv.image) {
+    place("layer-tv", layers.tv.box);
+    setSrc(tv.querySelector("img")!, layers.tv.image);
+    const mask = layers.tv.mask ? `url("${layers.tv.mask}")` : "none";
+    tv.style.setProperty("mask-image", mask);
+    tv.style.setProperty("-webkit-mask-image", mask);
+    tv.style.setProperty("--tv-fit", layers.tv.fit);
+    tv.style.setProperty("--tv-color", layers.tv.color);
+    tv.style.setProperty("--tv-soft", String(layers.tv.softness));
+  }
+
+  const logo = $("layer-logo");
+  logo.hidden = !layers.headsetLogo.image;
+  if (layers.headsetLogo.image) {
+    place("layer-logo", layers.headsetLogo.box);
+    setSrc(logo.querySelector("img")!, layers.headsetLogo.image);
+    logo.style.setProperty("--logo-backing", layers.headsetLogo.backing || "transparent");
+    logo.style.setProperty("--logo-size", `${layers.headsetLogo.size * 100}%`);
+  }
+
+  const bot = $<HTMLImageElement>("layer-bot");
+  const front = $<HTMLImageElement>("layer-foreground");
+  bot.hidden = !layers.bot.image;
+  front.hidden = !layers.bot.image || !layers.bot.foreground;
+  if (layers.bot.image) {
+    place("layer-bot", layers.bot.box);
+    setSrc(bot, layers.bot.image);
+    if (layers.bot.foreground) setSrc(front, layers.bot.foreground);
+  }
+}
+
+/**
+ * Puts the light mouth on a custom bot. Its place is in percent of the bot as
+ * drawn: the picture fits inside its box standing on the bottom edge, so the
+ * mouth stays on the face whatever the picture's shape. Waits for the picture.
+ */
+function placeBotMouth(bot: SceneLayers["bot"], sceneAr: number): void {
+  const img = $<HTMLImageElement>("layer-bot");
+  const apply = () => {
+    if (!img.naturalWidth || !img.naturalHeight) return;
+    const mouth = within(fittedRect(bot.box, img.naturalWidth / img.naturalHeight, sceneAr), bot.mouth);
+    Object.assign($("scene-mouth").style, {
+      left: `${mouth.left}%`,
+      top: `${mouth.top}%`,
+      width: `${mouth.width}%`,
+      height: `${mouth.height}%`,
+    });
+  };
+  if (img.complete && img.naturalWidth) apply();
+  else img.addEventListener("load", apply, { once: true });
 }
 
 /** Back to the portrait kiosk from the image scene (an admin switched to a profile with a face). */

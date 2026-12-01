@@ -78,6 +78,72 @@ const SceneMouth = z.object({
 });
 
 /**
+ * Pictures laid over the scene so one scene can be tailored to each agency from
+ * the admin page: the TV on the wall, the logo on the live agent's headset and
+ * the bot itself. Each layer's image is "" (keep the scene as it is), a file in
+ * shows/<show>/assets/ (the admin page uploads to assets/uploads/), a path under
+ * public/ ("/...") or an https URL. Boxes are in percent of the picture.
+ */
+const SceneTvLayer = z.object({
+  /** What to show on the TV: "" keeps the picture's own screen. */
+  image: z.string().default(""),
+  /** The TV's screen in the picture. */
+  box: SceneBox.default({ left: 47.4, top: 11.4, width: 20.3, height: 18.4 }),
+  /**
+   * A black-and-white picture the size of `box` (white = TV, black = whatever is
+   * in front of it, like heads), so people in front stay in front. "" for none.
+   */
+  mask: z.string().default("/scene-layers/robot-tv-mask.png"),
+  /** "cover" fills the screen and crops the image's edges; "contain" shows all of it on the screen's color. */
+  fit: z.enum(["cover", "contain"]).default("cover"),
+  /** Screen color around a "contain" image. */
+  color: z.string().default("#0a1f4d"),
+  /** Blur so the image sits in the background like the rest of the room: 0 is sharp, 1 matches the picture. */
+  softness: z.number().min(0).max(3).default(1),
+});
+
+const SceneHeadsetLogoLayer = z.object({
+  /** The logo on the live agent's headset: "" keeps the picture's own. */
+  image: z.string().default(""),
+  /** The headset's ear cup. */
+  box: SceneBox.default({ left: 47.03, top: 39.63, width: 2.09, height: 4.44 }),
+  /** Ear-cup color painted under the logo, so the old logo does not show around it. "" paints nothing. */
+  backing: z.string().default("#121418"),
+  /** Share of the ear cup the logo fills. */
+  size: z.number().min(0.2).max(1).default(0.72),
+});
+
+const SceneBotLayer = z.object({
+  /** The bot, e.g. an agency mascot with a transparent background: "" keeps the scene's robot. */
+  image: z.string().default(""),
+  /** Where the bot stands. The default is where the scene's robot is. */
+  box: SceneBox.default({ left: 2.24, top: 25.37, width: 22.9, height: 58.4 }),
+  /** The scene without its robot, shown behind a custom bot. "" keeps the picture (the robot shows behind). */
+  plate: z.string().default("/scene-layers/robot-plate.jpg"),
+  /** What stands in front of the robot (laptop, desk, plants), cut out, so a custom bot sits behind it. "" for none. */
+  foreground: z.string().default("/scene-layers/robot-foreground.webp"),
+  /**
+   * The light mouth on a custom bot, in percent of the bot as drawn (the image fits
+   * inside the box, standing on its bottom edge), so it moves and scales with the bot.
+   */
+  mouth: z
+    .object({
+      enabled: z.boolean().default(true),
+      left: z.number().min(-50).max(150).default(54),
+      top: z.number().min(-50).max(150).default(44.5),
+      width: z.number().min(1).max(200).default(25),
+      height: z.number().min(1).max(200).default(11.9),
+    })
+    .default({ enabled: true, left: 54, top: 44.5, width: 25, height: 11.9 }),
+});
+
+const SceneLayers = z.object({
+  tv: SceneTvLayer.default(SceneTvLayer.parse({})),
+  headsetLogo: SceneHeadsetLogoLayer.default(SceneHeadsetLogoLayer.parse({})),
+  bot: SceneBotLayer.default(SceneBotLayer.parse({})),
+});
+
+/**
  * The "image" renderer: one landscape picture, full screen, with the AVA's words
  * typing into one speech bubble and the visitor's into another. The defaults fit
  * the built-in picture (public/ava-scene.jpg, a robot, an agent and a caller).
@@ -122,6 +188,8 @@ const SceneScreenFields = z.object({
   wave: SceneWave.default(SceneWave.parse({})),
   /** The robot's light mouth, which glows while AVA speaks. */
   mouth: SceneMouth.default(SceneMouth.parse({})),
+  /** Agency pictures over the scene: the TV, the agent's headset logo and the bot. All off by default. */
+  layers: SceneLayers.default(SceneLayers.parse({})),
 });
 
 /**
@@ -146,21 +214,30 @@ export const SCENE_PRESETS: Record<string, Record<string, unknown>> = {
       avaSpot: { left: 39.1, top: 10, width: 3.6, height: 4 },
       callerSpot: { left: 88.2, top: 10.3, width: 4, height: 4.3 },
     },
+    // The IRS scene's left side matches the robot scene's, so only its cut-outs differ.
+    layers: {
+      tv: { mask: "/scene-layers/irs-tv-mask.png" },
+      bot: { plate: "/scene-layers/irs-plate.jpg", foreground: "/scene-layers/irs-foreground.webp" },
+    },
   },
 };
 
-/** show.json's scene with its preset's settings filled in under it. */
+/** show.json's scene with its preset's settings filled in under it, nested settings included. */
 function applyScenePreset(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
-  const scene = raw as Record<string, unknown>;
-  const preset = SCENE_PRESETS[String(scene.preset ?? "")];
-  if (!preset) return raw;
-  const merged: Record<string, unknown> = { ...preset, ...scene };
-  for (const key of ["wave", "mouth"]) {
-    const own = scene[key];
-    if (preset[key] && (own === undefined || (typeof own === "object" && own && !Array.isArray(own)))) {
-      merged[key] = { ...(preset[key] as object), ...((own as object) ?? {}) };
-    }
+  if (!isPlainObject(raw)) return raw;
+  const preset = SCENE_PRESETS[String(raw.preset ?? "")];
+  return preset ? deepMerge(preset, raw) : raw;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** `over` on top of `under`; objects merge key by key, anything else in `over` wins. */
+function deepMerge(under: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...under };
+  for (const [key, value] of Object.entries(over)) {
+    merged[key] = isPlainObject(value) && isPlainObject(under[key]) ? deepMerge(under[key], value) : value;
   }
   return merged;
 }

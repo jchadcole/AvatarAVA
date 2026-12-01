@@ -1,0 +1,578 @@
+/**
+ * The admin page's "Scene layers" tab: tailor the image scene to an agency by
+ * uploading the TV picture, the live agent's headset logo and the bot (e.g. a
+ * mascot), naming the bot, and dragging each into place on a preview. It edits
+ * the draft show.json like every other tab, so Save puts it live on the kiosks
+ * and the change log can roll it back.
+ */
+import { fittedRect, within, type Box } from "./sceneMath.ts";
+
+type Json = Record<string, unknown>;
+
+interface PreviewScene {
+  image: string;
+  aspectRatio: number;
+  avaTitle: string;
+  avaTitleBox: Box;
+  avaTitleColor: string;
+  titleSize: number;
+  mouth: Box & { enabled: boolean };
+  layers: {
+    tv: { image: string; box: Box; mask: string; fit: string; color: string; softness: number };
+    headsetLogo: { image: string; box: Box; backing: string; size: number };
+    bot: { image: string; box: Box; plate: string; foreground: string; mouth: Box & { enabled: boolean } };
+  };
+}
+
+interface Preview {
+  scene: PreviewScene;
+  avaName: string;
+  avatarName: string;
+}
+
+export interface LayersHost {
+  profile(): string;
+  /** The working copy of show.json. */
+  show(): Json;
+  /** What the kiosk uses for a setting the draft leaves out. */
+  effective(path: string): unknown;
+  set(path: string, value: unknown): void;
+  changed(): void;
+  api<T>(method: string, url: string, body?: unknown): Promise<T>;
+  upload(file: File): Promise<string>;
+}
+
+type LayerId = "tv" | "headsetLogo" | "bot";
+type Handle = LayerId | "mouth";
+
+const LAYERS: { id: LayerId; title: string; what: string; example: string; exampleName: string }[] = [
+  {
+    id: "tv",
+    title: "TV screen",
+    what: "The picture on the TV behind the agents, e.g. the agency's own screen or seal. People in front of the TV stay in front.",
+    example: "/scene-layers/examples/tv-agency.jpg",
+    exampleName: "example agency screen",
+  },
+  {
+    id: "headsetLogo",
+    title: "Agent's headset logo",
+    what: "The logo on the live agent's headset, e.g. the agency's call-center technology. A square logo works best.",
+    example: "/scene-layers/examples/headset-logo.png",
+    exampleName: "example logo",
+  },
+  {
+    id: "bot",
+    title: "The bot",
+    what: "Replaces the orange robot, e.g. with the agency's mascot. Use a PNG with a transparent background. It stands behind the laptop, and the light mouth follows it.",
+    example: "/scene-layers/examples/mascot-bird.png",
+    exampleName: "example mascot",
+  },
+];
+
+const BASE = "screen.scene.layers";
+
+export function layersPane(host: LayersHost): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "layers";
+
+  const intro = document.createElement("p");
+  intro.className = "muted intro";
+  intro.textContent =
+    "Tailor the image scene to an agency. Upload a picture for any layer, then drag it into place on the preview (drag the corner to resize). Save puts it on the kiosks; the change log can roll it back. A layer with no picture leaves the scene as it is.";
+  wrap.append(intro);
+
+  // The bot's name on screen: the heading of AVA's speech bubble.
+  wrap.append(nameField(host, () => void refresh()));
+
+  const stage = document.createElement("div");
+  stage.className = "layers-stage";
+  const frame = document.createElement("div");
+  frame.className = "layers-frame";
+  stage.append(frame);
+  const status = document.createElement("p");
+  status.className = "muted layers-status";
+  stage.append(status);
+  wrap.append(stage);
+
+  const cards = document.createElement("div");
+  cards.className = "layer-cards";
+  wrap.append(cards);
+
+  let preview: Preview | null = null;
+  let selected: Handle = "bot";
+  /** Each card's last message (upload done, a warning), kept when the cards are redrawn. */
+  const notes: Partial<Record<LayerId, { text: string; tone: string }>> = {};
+  let seq = 0;
+
+  async function refresh(): Promise<void> {
+    const mine = ++seq;
+    try {
+      const next = await host.api<Preview>("POST", `/profiles/${encodeURIComponent(host.profile())}/scene-preview`, {
+        show: host.show(),
+      });
+      if (mine !== seq) return;
+      preview = next;
+      status.textContent = "Preview of the scene with your changes. Faces and the sound wave are left out.";
+      status.dataset.tone = "";
+      draw();
+      drawCards();
+    } catch (err) {
+      if (mine !== seq) return;
+      status.textContent = (err as Error).message;
+      status.dataset.tone = "error";
+    }
+  }
+
+  /** Puts the scene and its layers on the preview, with a handle for each layer that can move. */
+  function draw(): void {
+    if (!preview) return;
+    const scene = preview.scene;
+    const { tv, headsetLogo: logo, bot } = scene.layers;
+    frame.style.aspectRatio = String(scene.aspectRatio);
+    const parts: HTMLElement[] = [];
+    parts.push(img(bot.image && bot.plate ? bot.plate : scene.image, "layers-base", null));
+    if (tv.image) {
+      const box = el("div", "lp-tv", tv.box);
+      box.style.background = tv.color;
+      if (tv.mask) {
+        box.style.setProperty("mask-image", `url("${tv.mask}")`);
+        box.style.setProperty("-webkit-mask-image", `url("${tv.mask}")`);
+      }
+      const pic = img(tv.image, "", null);
+      pic.style.objectFit = tv.fit;
+      pic.style.filter = `blur(calc(${tv.softness} * 0.1cqw))`;
+      box.append(pic);
+      parts.push(box);
+    }
+    if (bot.image) {
+      const pic = img(bot.image, "lp-bot", bot.box);
+      parts.push(pic);
+      if (bot.foreground) parts.push(img(bot.foreground, "lp-front", null));
+    }
+    if (logo.image) {
+      const box = el("div", "lp-logo", logo.box);
+      box.style.background = logo.backing || "transparent";
+      const pic = img(logo.image, "", null);
+      pic.style.width = pic.style.height = `${logo.size * 100}%`;
+      box.append(pic);
+      parts.push(box);
+    }
+    // AVA's bubble heading, so the bot's name shows here as on the kiosk.
+    const title = el("div", "lp-title", scene.avaTitleBox);
+    title.textContent = scene.avaTitle.replaceAll("{{avaName}}", preview.avaName).replaceAll("{{avatarName}}", preview.avatarName);
+    title.style.color = scene.avaTitleColor;
+    title.style.fontSize = `${scene.titleSize}cqw`;
+    parts.push(title);
+
+    // Handles: one per layer with a picture, plus the custom bot's mouth.
+    for (const layer of LAYERS) {
+      const data = scene.layers[layer.id];
+      if (!data.image) continue;
+      parts.push(handle(layer.id, data.box, layer.title));
+    }
+    if (bot.image && bot.mouth.enabled) {
+      const pic = parts.find((p) => p.classList.contains("lp-bot")) as HTMLImageElement | undefined;
+      const placeMouth = () => {
+        if (!preview || !pic?.naturalWidth) return;
+        const drawn = fittedRect(preview.scene.layers.bot.box, pic.naturalWidth / pic.naturalHeight, scene.aspectRatio);
+        const mouth = handle("mouth", within(drawn, preview.scene.layers.bot.mouth), "Mouth", drawn);
+        frame.querySelector('[data-handle="mouth"]')?.remove();
+        frame.append(mouth);
+      };
+      if (pic?.complete) queueMicrotask(placeMouth);
+      else pic?.addEventListener("load", placeMouth, { once: true });
+    } else if (!bot.image && scene.mouth.enabled) {
+      // The built-in robot's mouth, shown for reference only.
+      const mouth = el("div", "lp-mouth-ref", scene.mouth);
+      mouth.title = "The robot's light mouth";
+      parts.push(mouth);
+    }
+    frame.replaceChildren(...parts);
+    // Long names shrink to fit the heading, as on the kiosk.
+    let size = scene.titleSize;
+    while (title.scrollWidth > title.clientWidth + 1 && size > scene.titleSize * 0.5) {
+      size *= 0.96;
+      title.style.fontSize = `${size}cqw`;
+    }
+  }
+
+  /** A box you can drag to move, and resize from its bottom-right corner. */
+  function handle(id: Handle, box: Box, label: string, parent?: Box): HTMLElement {
+    const h = el("div", "lp-handle", box);
+    h.dataset.handle = id;
+    h.classList.toggle("selected", id === selected);
+    h.tabIndex = 0;
+    h.setAttribute("role", "button");
+    h.setAttribute("aria-label", `${label}: drag to move, arrow keys nudge`);
+    const tag = document.createElement("span");
+    tag.className = "lp-tag";
+    tag.textContent = label;
+    const grip = document.createElement("span");
+    grip.className = "lp-grip";
+    h.append(tag, grip);
+
+    h.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      selected = id;
+      frame.querySelectorAll(".lp-handle").forEach((n) => n.classList.toggle("selected", n === h));
+      const resizing = e.target === grip;
+      const rect = frame.getBoundingClientRect();
+      // The mouth's handle is in scene percent; it is saved in percent of the bot as drawn.
+      const start = { x: e.clientX, y: e.clientY, box: id === "mouth" ? { ...box } : { ...currentBox(id) } };
+      h.setPointerCapture(e.pointerId);
+      const move = (ev: PointerEvent) => {
+        const dx = ((ev.clientX - start.x) / rect.width) * 100;
+        const dy = ((ev.clientY - start.y) / rect.height) * 100;
+        const next = resizing
+          ? { ...start.box, width: Math.max(0.5, start.box.width + dx), height: Math.max(0.5, start.box.height + dy) }
+          : { ...start.box, left: start.box.left + dx, top: start.box.top + dy };
+        if (id === "mouth" && parent) {
+          setBox(id, {
+            left: ((next.left - parent.left) / parent.width) * 100,
+            top: ((next.top - parent.top) / parent.height) * 100,
+            width: (next.width / parent.width) * 100,
+            height: (next.height / parent.height) * 100,
+          });
+        } else setBox(id, next);
+        Object.assign(h.style, pct(next));
+        if (id !== "mouth") reflow(id, next);
+      };
+      const up = () => {
+        h.removeEventListener("pointermove", move);
+        h.removeEventListener("pointerup", up);
+        h.removeEventListener("pointercancel", up);
+        draw();
+        drawCards();
+      };
+      h.addEventListener("pointermove", move);
+      h.addEventListener("pointerup", up);
+      h.addEventListener("pointercancel", up);
+    });
+
+    h.addEventListener("keydown", (e) => {
+      const step = e.shiftKey ? 1 : 0.1;
+      const delta = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+      if (!delta) return;
+      e.preventDefault();
+      const b = id === "mouth" ? preview!.scene.layers.bot.mouth : currentBox(id);
+      setBox(id, { ...b, left: round(b.left + delta[0]), top: round(b.top + delta[1]) });
+      draw();
+      drawCards();
+      (frame.querySelector(`[data-handle="${id}"]`) as HTMLElement | null)?.focus();
+    });
+    return h;
+  }
+
+  /** Moves the layer's picture with its handle while dragging, without a round trip. */
+  function reflow(id: LayerId, box: Box): void {
+    const cls = { tv: "lp-tv", headsetLogo: "lp-logo", bot: "lp-bot" }[id];
+    const node = frame.querySelector<HTMLElement>(`.${cls}`);
+    if (node) Object.assign(node.style, pct(box));
+    if (id === "bot") frame.querySelector('[data-handle="mouth"]')?.remove();
+  }
+
+  function currentBox(id: Handle): Box {
+    const layers = preview!.scene.layers;
+    return id === "mouth" ? layers.bot.mouth : layers[id].box;
+  }
+
+  /** Writes a box to the draft (rounded) and to the preview. */
+  function setBox(id: Handle, box: Box): void {
+    const r: Box = { left: round(box.left), top: round(box.top), width: round(box.width), height: round(box.height) };
+    if (id === "mouth") {
+      const mouth = preview!.scene.layers.bot.mouth;
+      Object.assign(mouth, r);
+      host.set(`${BASE}.bot.mouth`, { ...(currentOwn("bot.mouth") as Json), enabled: mouth.enabled, ...r });
+    } else {
+      preview!.scene.layers[id].box = r;
+      host.set(`${BASE}.${id}.box`, r);
+    }
+    host.changed();
+  }
+
+  function currentOwn(path: string): unknown {
+    return get(host.show(), `${BASE}.${path}`) ?? {};
+  }
+
+  // ---- The cards: upload, example, reset, and the exact numbers ------------
+
+  function drawCards(): void {
+    if (!preview) return;
+    cards.replaceChildren(...LAYERS.map((layer) => card(layer)));
+  }
+
+  function card(layer: (typeof LAYERS)[number]): HTMLElement {
+    const data = preview!.scene.layers[layer.id];
+    const own = get(host.show(), `${BASE}.${layer.id}.image`);
+    const card = document.createElement("section");
+    card.className = "layer-card";
+    card.classList.toggle("selected", selected === layer.id);
+    const h = document.createElement("h3");
+    h.textContent = layer.title;
+    const what = document.createElement("p");
+    what.className = "help";
+    what.textContent = layer.what;
+    const state = document.createElement("p");
+    state.className = "layer-state";
+    state.textContent = data.image
+      ? `Using ${describe(String(own ?? ""), layer)}.`
+      : layer.id === "bot"
+        ? "Using the scene's own robot."
+        : "Using the scene's own picture.";
+
+    const actions = document.createElement("div");
+    actions.className = "layer-actions";
+    const file = document.createElement("input");
+    file.type = "file";
+    file.accept = "image/png,image/jpeg,image/webp,image/gif";
+    file.hidden = true;
+    const upload = document.createElement("button");
+    upload.textContent = data.image ? "Replace picture…" : "Upload picture…";
+    upload.addEventListener("click", () => file.click());
+    file.addEventListener("change", async () => {
+      const picked = file.files?.[0];
+      if (!picked) return;
+      upload.disabled = true;
+      note.textContent = "Uploading…";
+      note.dataset.tone = "";
+      delete notes[layer.id];
+      try {
+        const warning = layer.id === "bot" ? await transparencyWarning(picked) : "";
+        const saved = await host.upload(picked);
+        host.set(`${BASE}.${layer.id}.image`, saved);
+        selected = layer.id;
+        host.changed();
+        notes[layer.id] = {
+          text: warning || "Uploaded. Drag it into place on the preview, then Save to put it on the kiosks.",
+          tone: warning ? "warn" : "ok",
+        };
+        await refresh();
+      } catch (err) {
+        notes[layer.id] = { text: (err as Error).message, tone: "error" };
+        note.textContent = notes[layer.id]!.text;
+        note.dataset.tone = "error";
+        upload.disabled = false;
+      }
+    });
+    const example = document.createElement("button");
+    example.textContent = `Try the ${layer.exampleName}`;
+    example.className = "link";
+    example.addEventListener("click", () => {
+      host.set(`${BASE}.${layer.id}.image`, layer.example);
+      selected = layer.id;
+      delete notes[layer.id];
+      host.changed();
+      void refresh();
+    });
+    const reset = document.createElement("button");
+    reset.textContent = layer.id === "bot" ? "Back to the robot" : "Back to the scene's own";
+    reset.className = "link";
+    reset.disabled = !data.image;
+    reset.addEventListener("click", () => {
+      // "" turns the layer off; its place is kept in case it is used again.
+      host.set(`${BASE}.${layer.id}.image`, "");
+      host.changed();
+      void refresh();
+    });
+    actions.append(upload, file, example, reset);
+    const note = document.createElement("p");
+    note.className = "layer-note";
+    note.setAttribute("role", "status");
+    note.textContent = notes[layer.id]?.text ?? "";
+    note.dataset.tone = notes[layer.id]?.tone ?? "";
+
+    card.append(h, what, state, actions, note);
+    if (data.image) card.append(numbers(layer.id, data.box), ...extras(layer.id));
+    card.addEventListener("focusin", () => {
+      selected = layer.id;
+      frame.querySelectorAll<HTMLElement>(".lp-handle").forEach((n) => n.classList.toggle("selected", n.dataset.handle === layer.id));
+    });
+    return card;
+  }
+
+  /** Left, top, width and height, in percent of the picture. */
+  function numbers(id: Handle, box: Box): HTMLElement {
+    const row = document.createElement("div");
+    row.className = "layer-numbers";
+    for (const key of ["left", "top", "width", "height"] as const) {
+      const label = document.createElement("label");
+      label.textContent = `${key[0].toUpperCase()}${key.slice(1)} %`;
+      const input = document.createElement("input");
+      input.type = "number";
+      input.step = "0.1";
+      input.value = box[key].toFixed(2).replace(/\.?0+$/, "");
+      input.addEventListener("change", () => {
+        const value = Number(input.value);
+        if (!Number.isFinite(value)) return;
+        setBox(id, { ...currentBox(id), [key]: value });
+        draw();
+      });
+      label.append(input);
+      row.append(label);
+    }
+    return row;
+  }
+
+  function extras(id: LayerId): HTMLElement[] {
+    const data = preview!.scene.layers;
+    if (id === "tv") {
+      return [
+        select("Fit", ["cover", "contain"], data.tv.fit, `${BASE}.tv.fit`, "cover fills the screen and trims the edges; contain shows the whole picture on the screen color."),
+        range("Softness", data.tv.softness, 0, 3, 0.1, `${BASE}.tv.softness`, "0 is sharp. 1 matches the rest of the room, which is out of focus."),
+        color("Screen color", data.tv.color, `${BASE}.tv.color`),
+      ];
+    }
+    if (id === "headsetLogo") {
+      return [
+        range("Logo size", data.headsetLogo.size, 0.2, 1, 0.02, `${BASE}.headsetLogo.size`, "Share of the ear cup the logo fills."),
+        color("Ear cup color", data.headsetLogo.backing, `${BASE}.headsetLogo.backing`, "Painted under the logo so the old one does not show around it."),
+      ];
+    }
+    const mouth = data.bot.mouth;
+    const row = document.createElement("label");
+    row.className = "layer-check";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = mouth.enabled;
+    check.addEventListener("change", () => {
+      host.set(`${BASE}.bot.mouth`, { ...(currentOwn("bot.mouth") as Json), ...mouth, enabled: check.checked });
+      host.changed();
+      void refresh();
+    });
+    row.append(check, document.createTextNode(" Light mouth on the bot (drag the Mouth box onto its face)"));
+    return [row];
+  }
+
+  function select(label: string, options: string[], value: string, path: string, help: string): HTMLElement {
+    const wrap = labelled(label, help);
+    const input = document.createElement("select");
+    for (const option of options) input.append(new Option(option, option, false, option === value));
+    input.addEventListener("change", () => {
+      host.set(path, input.value);
+      host.changed();
+      void refresh();
+    });
+    wrap.insertBefore(input, wrap.lastChild);
+    return wrap;
+  }
+
+  function range(label: string, value: number, min: number, max: number, step: number, path: string, help: string): HTMLElement {
+    const wrap = labelled(label, help);
+    const input = document.createElement("input");
+    input.type = "range";
+    Object.assign(input, { min: String(min), max: String(max), step: String(step), value: String(value) });
+    input.addEventListener("change", () => {
+      host.set(path, Number(input.value));
+      host.changed();
+      void refresh();
+    });
+    wrap.insertBefore(input, wrap.lastChild);
+    return wrap;
+  }
+
+  function color(label: string, value: string, path: string, help = ""): HTMLElement {
+    const wrap = labelled(label, help);
+    const input = document.createElement("input");
+    input.type = "color";
+    input.value = /^#[0-9a-f]{6}$/i.test(value) ? value : "#000000";
+    input.addEventListener("change", () => {
+      host.set(path, input.value);
+      host.changed();
+      void refresh();
+    });
+    wrap.insertBefore(input, wrap.lastChild);
+    return wrap;
+  }
+
+  void refresh();
+  return wrap;
+}
+
+/** "Bot name on screen": the scene's heading over AVA's bubble uses it. */
+function nameField(host: LayersHost, onChange: () => void): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "field text";
+  const label = document.createElement("label");
+  label.htmlFor = "f-layers-bot-name";
+  label.textContent = "Bot name on screen";
+  const input = document.createElement("input");
+  input.id = "f-layers-bot-name";
+  input.value = String(get(host.show(), "screen.avaName") ?? host.effective("screen.avaName") ?? "");
+  let timer = 0;
+  input.addEventListener("input", () => {
+    host.set("screen.avaName", input.value);
+    host.changed();
+    clearTimeout(timer);
+    timer = window.setTimeout(onChange, 250);
+  });
+  const help = document.createElement("p");
+  help.className = "help";
+  help.textContent =
+    "e.g. the name the agency already uses for its bot. Shown in the heading over AVA's bubble (and as her name in the human-avatar transcript). The name she speaks is set on the Ava tab.";
+  row.append(label, input, help);
+  return row;
+}
+
+function labelled(text: string, help: string): HTMLElement {
+  const wrap = document.createElement("label");
+  wrap.className = "layer-extra";
+  const name = document.createElement("span");
+  name.textContent = text;
+  wrap.append(name);
+  const tip = document.createElement("span");
+  tip.className = "help";
+  tip.textContent = help;
+  wrap.append(tip);
+  return wrap;
+}
+
+function describe(value: string, layer: (typeof LAYERS)[number]): string {
+  if (value === layer.example) return `the ${layer.exampleName}`;
+  if (value.startsWith("uploads/")) return "your uploaded picture";
+  return value || "the default";
+}
+
+/** A bot picture with no see-through pixels will show as a rectangle; say so. */
+async function transparencyWarning(file: File): Promise<string> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const size = 64;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    ctx.drawImage(bitmap, 0, 0, size, size);
+    const pixels = ctx.getImageData(0, 0, size, size).data;
+    for (let i = 3; i < pixels.length; i += 4) if (pixels[i] < 250) return "";
+    return "Uploaded, but this picture has no transparent background, so it will show as a rectangle. A PNG with the background removed looks best.";
+  } catch {
+    return "";
+  }
+}
+
+function get(obj: unknown, path: string): unknown {
+  return path.split(".").reduce<unknown>((value, key) => (value && typeof value === "object" ? (value as Json)[key] : undefined), obj);
+}
+
+function round(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function pct(box: Box): Partial<CSSStyleDeclaration> {
+  return { left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%` };
+}
+
+function el(tag: string, cls: string, box: Box | null): HTMLElement {
+  const node = document.createElement(tag);
+  node.className = cls;
+  if (box) Object.assign(node.style, pct(box));
+  return node;
+}
+
+function img(src: string, cls: string, box: Box | null): HTMLImageElement {
+  const node = el("img", cls, box) as HTMLImageElement;
+  node.alt = "";
+  node.src = src;
+  node.draggable = false;
+  return node;
+}

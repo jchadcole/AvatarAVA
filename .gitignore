@@ -20,3 +20,4 @@ shows/*/.history/
 shows/**/*.tmp
 public/admin.js
 public/admin.js.map
+shows/*/assets/uploads/

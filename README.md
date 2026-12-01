@@ -185,6 +185,23 @@ The glowing sound wave between the agent and the caller moves with the sound: it
 
 The robot has a mouth drawn over the picture: a recessed speaker slot with a row of light segments. It never changes shape; while AVA speaks, the segments blink with each syllable of the voice (louder sounds light more of them, from the center out), and at rest they glow faintly. Move or resize it with `"mouth"` under `"scene"` (`left`, `top`, `width`, `height` in percent, `size`, `color`, `glowColor`), or turn it off with `"mouth": { "enabled": false }`.
 
+### Tailor the scene to an agency (Scene layers)
+
+The admin page's **Scene layers** tab swaps parts of the scene for an agency's own, live on the kiosks:
+
+| Layer | What it changes | Notes |
+|---|---|---|
+| Bot name on screen | The heading over AVA's bubble ("Buckeye – Virtual Agent") | Same setting as `screen.avaName`. The name AVA speaks is on the Ava tab. |
+| TV screen | The picture on the TV behind the agents | People in front of the TV stay in front (a mask cut from the scene). `fit` cover or contain, `softness` blurs it to match the out-of-focus room. |
+| Agent's headset logo | The logo on the live agent's ear cup | Painted on an ear-cup-colored disc so the old logo does not show around it. A square logo works best. |
+| The bot | Replaces the orange robot, e.g. with an agency mascot | Use a PNG with a transparent background (the page warns if it has none). The robot is removed from the background, the mascot stands behind the laptop, and the light mouth follows it (drag the Mouth box onto its face, or turn it off). |
+
+Upload a picture for a layer (or try the example), drag it into place on the preview and resize it from the corner (arrow keys nudge), then **Save**. A layer with no picture leaves the scene exactly as it was, so **Back to the robot** / **Back to the scene's own**, or a rollback in the Change log, returns the original scene. Both built-in scenes (`robot` and `irs-example`) support the layers in the same places.
+
+Uploads go to `shows/<profile>/assets/uploads/`, named by their content, and are never overwritten or deleted, so rolling back always finds its pictures. That folder is not committed to git; copy it with the profile to move a tailored demo to another PC. In `show.json` the settings are under `"screen": { "scene": { "layers": { "tv", "headsetLogo", "bot" } } }`, each with an `image` (a file in assets/, a `/` path under public/, or an https link) and a `box` in percent of the picture.
+
+The robot-free backgrounds, laptop cut-outs and TV masks in `public/scene-layers/` were made from the two built-in pictures by `scripts/scene-layers/build_layers.py` (LaMa inpainting); see that folder to rebuild them for a new scene.
+
 ## Licensing for shows
 
 Use a paid ElevenLabs plan for any show or recorded demo. Audio made on the free plan has no commercial rights, even after upgrading, so the server prints a `PLAN CHECK` warning at startup when the key is on the free plan. For a cloned presenter voice, get the presenter's written consent and use ElevenLabs' professional voice cloning on a plan that includes it.

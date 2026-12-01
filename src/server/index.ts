@@ -7,6 +7,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import express from "express";
 import { WebSocketServer, type WebSocket } from "ws";
 import { adminRouter, StartError } from "./admin.ts";
+import { sceneForKiosk } from "./sceneAssets.ts";
 import { AdminAuth } from "./adminAuth.ts";
 import { ProfileStore } from "./profiles.ts";
 import { ClaudeBrain, type Brain } from "./brain.ts";
@@ -204,14 +205,7 @@ app.get("/api/show", (_req, res) => {
     screen: {
       ...screen,
       logo: screen.logo && !/^https?:\/\//.test(screen.logo) ? `/show-assets/${screen.logo}` : screen.logo,
-      scene: {
-        ...screen.scene,
-        image: !screen.scene.image
-          ? "/ava-scene.jpg"
-          : /^(https?:\/\/|\/)/.test(screen.scene.image)
-            ? screen.scene.image
-            : `/show-assets/${screen.scene.image}`,
-      },
+      scene: sceneForKiosk(screen.scene, "/show-assets"),
     },
     sandbox,
     prewarm,

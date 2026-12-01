@@ -10,6 +10,8 @@ Versions follow [semantic versioning](https://semver.org/): while we are on 0.x,
 - Image scene presets: `screen.scene.preset` picks the original `robot` scene (still the default) or an `irs-example` scene for demos, with its bubbles, wave and mouth already placed. Switch it on the admin page's Look tab; switching back restores the robot scene.
 - Sound wave styles for the image scene, `screen.scene.wave.style`: `bars` (as before), `line` (a call line between AVA and the caller that ripples toward the listener, tinted by who is talking) and `speakers` (a small wave in each bubble's heading for whoever is talking). Add `?previewWave=ava` or `?previewWave=caller` to the kiosk address to see a style without a visit.
 
+- Scene layers for the image scene, on the admin page's new **Scene layers** tab: upload an agency's TV picture, the live agent's headset logo and a bot (e.g. a mascot with a transparent background, which stands behind the laptop with the light mouth following it), set the bot's name on screen, and drag each into place on a live preview. Saving puts it on the kiosks, the change log names each layer change, and rollback restores it. With no pictures set, both scenes are unchanged.
+
 ## [0.1.0] - 2026-11-30
 
 First tagged release: everything merged to `main` from the pilot PRs.

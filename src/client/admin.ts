@@ -4,6 +4,8 @@
  * active profile, or making another one active, updates every kiosk at once.
  */
 
+import { layersPane } from "./adminLayers.ts";
+
 type Json = Record<string, unknown>;
 
 interface KnowledgeFile {
@@ -115,6 +117,7 @@ const TABS: { id: string; label: string; intro?: string; fields?: Field[] }[] = 
       { path: "screen.scene.callerColor", label: "Image scene: caller's text color", kind: "color" },
     ],
   },
+  { id: "layers", label: "Scene layers" },
   {
     id: "ava",
     label: "Ava",
@@ -457,6 +460,7 @@ function render(): void {
   else if (tab.id === "knowledge") pane.append(knowledgePane());
   else if (tab.id === "json") pane.append(jsonPane());
   else if (tab.id === "history") pane.append(historyPane());
+  else if (tab.id === "layers") pane.append(sceneLayersPane());
   $("panes").replaceChildren(pane);
   updateSaveBar();
 }
@@ -527,6 +531,34 @@ function fieldRow(field: Field): HTMLElement {
     row.append(help);
   }
   return row;
+}
+
+function sceneLayersPane(): HTMLElement {
+  const name = loaded!.name;
+  return layersPane({
+    profile: () => name,
+    show: () => draft!.show,
+    effective: (path) => get(loaded!.effective, path),
+    set: (path, value) => set(draft!.show, path, value),
+    changed: updateSaveBar,
+    api,
+    upload: async (file) => {
+      const res = await fetch(`/api/admin/profiles/${encodeURIComponent(name)}/assets`, {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken, "Content-Type": file.type || "application/octet-stream" },
+        body: file,
+        credentials: "same-origin",
+      });
+      const data = (await res.json().catch(() => ({}))) as { path?: string; error?: string };
+      if (res.status === 401) {
+        csrfToken = "";
+        showLogin(data.error);
+        throw new AuthError(data.error ?? "Sign in again.");
+      }
+      if (!res.ok || !data.path) throw new Error(data.error ?? `Upload answered ${res.status}`);
+      return data.path;
+    },
+  });
 }
 
 function personaPane(): HTMLElement {

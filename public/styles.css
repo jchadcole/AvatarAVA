@@ -453,6 +453,59 @@ body.scene-mode #kiosk {
   object-fit: fill;
 }
 
+/* Agency layers over the picture: the TV, the agent's headset logo and the bot. */
+.scene-layer {
+  position: absolute;
+  pointer-events: none;
+}
+
+#scene-frame .scene-layer[hidden] {
+  display: none;
+}
+
+#layer-tv {
+  overflow: hidden;
+  background: var(--tv-color, #0a1f4d);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+#layer-tv img {
+  width: 100%;
+  height: 100%;
+  object-fit: var(--tv-fit, cover);
+  /* The TV is in the background, so it is as soft as the rest of the room. */
+  filter: blur(calc(var(--tv-soft, 1) * 0.1cqw)) saturate(0.95);
+  transform: scale(1.02);
+}
+
+#layer-bot {
+  object-fit: contain;
+  object-position: 50% 100%;
+}
+
+#layer-foreground {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#layer-logo {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--logo-backing, transparent);
+}
+
+#layer-logo img {
+  width: var(--logo-size, 72%);
+  height: var(--logo-size, 72%);
+  object-fit: contain;
+  filter: blur(0.02cqw);
+}
+
 #scene-wave,
 #scene-wave-ava,
 #scene-wave-caller,

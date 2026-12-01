@@ -249,7 +249,7 @@ function versionOf(store: ProfileStore, name: string): number {
 
 /** A short list of what differs between two snapshots, for the change log. */
 export function describeChanges(before: ProfileFiles, after: ProfileFiles): string[] {
-  const changes = changedPaths(before.show, after.show, "").map((p) => `show.json: ${p}`);
+  const changes = [...new Set(changedPaths(before.show, after.show, "").map(describePath))];
   if (before.persona.trim() !== after.persona.trim()) changes.push("Persona");
   const old = new Map(before.knowledge.map((file) => [file.name, file.text.trim()]));
   const now = new Map(after.knowledge.map((file) => [file.name, file.text.trim()]));
@@ -261,8 +261,23 @@ export function describeChanges(before: ProfileFiles, after: ProfileFiles): stri
   return changes;
 }
 
+const LAYER_NAMES: Record<string, string> = { tv: "TV screen", headsetLogo: "agent's headset logo", bot: "bot" };
+
+/** A changed show.json setting as the change log names it; scene layers in plain words. */
+function describePath(p: string): string {
+  const layer = /^screen\.scene\.layers\.(\w+)(?:\.(\w+))?/.exec(p);
+  if (layer && LAYER_NAMES[layer[1]]) {
+    const what = layer[2] === "image" ? "picture" : layer[2] === "box" ? "place" : layer[2] === "mouth" ? "mouth" : "look";
+    return `Scene layers: ${LAYER_NAMES[layer[1]]} ${what}`;
+  }
+  return `show.json: ${p}`;
+}
+
 function changedPaths(a: unknown, b: unknown, prefix: string): string[] {
   const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  // A whole section added or removed is listed setting by setting.
+  if (isObject(a) && b === undefined) b = {};
+  if (isObject(b) && a === undefined) a = {};
   if (isObject(a) && isObject(b)) {
     const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])];
     return keys.flatMap((key) => changedPaths(a[key], b[key], prefix ? `${prefix}.${key}` : key));

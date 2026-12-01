@@ -454,6 +454,8 @@ body.scene-mode #kiosk {
 }
 
 #scene-wave,
+#scene-wave-ava,
+#scene-wave-caller,
 #scene-mouth {
   position: absolute;
   pointer-events: none;
@@ -620,6 +622,8 @@ body.scene-mode #suggestions button {
 
 #attract-sub[hidden],
 #scene-wave[hidden],
+#scene-wave-ava[hidden],
+#scene-wave-caller[hidden],
 #scene-mouth[hidden] {
   display: none;
 }

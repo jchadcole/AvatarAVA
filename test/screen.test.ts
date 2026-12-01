@@ -55,4 +55,18 @@ describe("kiosk screen settings", () => {
     expect(moved.screen.scene.callerBox).toEqual({ left: 60, top: 10, width: 30, height: 12 });
     expect(moved.screen.scene.avaBox.width).toBe(24.4);
   });
+
+  it("keeps the robot scene by default and switches to the example IRS scene by preset", () => {
+    const robot = loadShow(tempShow(), "t").screen.scene;
+    expect(robot).toMatchObject({ preset: "robot", image: "", wave: { style: "bars", left: 52.45 } });
+    const irs = loadShow(tempShow({ scene: { preset: "irs-example" } }), "t").screen.scene;
+    expect(irs).toMatchObject({ preset: "irs-example", image: "/ava-scene-irs.jpg", avaBox: { left: 19.3 }, wave: { style: "speakers", left: 49.05 } });
+    expect(irs.wave.bars).toEqual(robot.wave.bars);
+    expect(irs.mouth).toEqual(robot.mouth);
+  });
+
+  it("lets show.json override a preset's settings, including inside the wave", () => {
+    const scene = loadScreen(tempShow({ scene: { preset: "irs-example", wave: { style: "line" }, callerTitle: "Taxpayer" } }), "t").scene;
+    expect(scene).toMatchObject({ image: "/ava-scene-irs.jpg", callerTitle: "Taxpayer", wave: { style: "line", lineBox: { left: 37.9 } } });
+  });
 });

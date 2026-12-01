@@ -30,6 +30,14 @@ const SceneBox = z.object({
 const SceneWave = z.object({
   /** false: no animated wave (use with a picture that keeps its own bars). */
   enabled: z.boolean().default(true),
+  /**
+   * How the wave looks: "bars" is one group of glowing bars in the box below that
+   * moves with whoever is talking; "line" is a glowing call line across lineBox
+   * that ripples toward the listener, tinted by who is talking; "speakers" puts a
+   * small wave in each bubble's heading (avaSpot, callerSpot) that moves only
+   * while that side talks.
+   */
+  style: z.enum(["bars", "line", "speakers"]).default("bars"),
   left: z.number().min(0).max(100).default(52.45),
   top: z.number().min(0).max(100).default(59.26),
   width: z.number().min(1).max(100).default(9.81),
@@ -40,6 +48,14 @@ const SceneWave = z.object({
   barWidth: z.number().positive().default(0.042),
   color: z.string().default("#ffffff"),
   glowColor: z.string().default("#4d9fff"),
+  /** The "line" style's box, in percent of the picture; the line runs across its middle. */
+  lineBox: SceneBox.default({ left: 38.4, top: 63, width: 37.6, height: 12 }),
+  /** The "speakers" style's two small waves, at the right end of each bubble's heading. */
+  avaSpot: SceneBox.default({ left: 39.2, top: 10.2, width: 3.6, height: 3.9 }),
+  callerSpot: SceneBox.default({ left: 88.3, top: 10.6, width: 3.8, height: 4 }),
+  /** Each side's color, for the "line" tint and the "speakers" bars. */
+  avaColor: z.string().default("#ff5a1f"),
+  callerColor: z.string().default("#2f5bff"),
 });
 
 /**
@@ -66,7 +82,13 @@ const SceneMouth = z.object({
  * typing into one speech bubble and the visitor's into another. The defaults fit
  * the built-in picture (public/ava-scene.jpg, a robot, an agent and a caller).
  */
-const SceneScreen = z.object({
+const SceneScreenFields = z.object({
+  /**
+   * A built-in picture with its bubbles, wave and mouth already placed: "robot"
+   * (public/ava-scene.jpg) or "irs-example" (public/ava-scene-irs.jpg, an example
+   * scene for demos). Anything set in show.json still wins over the preset.
+   */
+  preset: z.enum(["robot", "irs-example"]).default("robot"),
   /** The picture: "" for the built-in one, a file in shows/<show>/assets/, a path under public/ ("/..."), or an https URL. Bubbles must be empty. */
   image: z.string().default(""),
   /** Width / height of the picture, so the text boxes stay on the bubbles at any screen size. */
@@ -101,6 +123,49 @@ const SceneScreen = z.object({
   /** The robot's light mouth, which glows while AVA speaks. */
   mouth: SceneMouth.default(SceneMouth.parse({})),
 });
+
+/**
+ * Each preset's settings, used wherever show.json leaves a setting out. The
+ * "robot" preset is the schema's own defaults, so it needs nothing here.
+ */
+export const SCENE_PRESETS: Record<string, Record<string, unknown>> = {
+  "irs-example": {
+    image: "/ava-scene-irs.jpg",
+    aspectRatio: 1320 / 744,
+    avaBox: { left: 19.3, top: 15, width: 23.3, height: 21 },
+    callerBox: { left: 70.8, top: 16.1, width: 21.2, height: 10.4 },
+    avaTitleBox: { left: 23.4, top: 10, width: 15.4, height: 4 },
+    callerTitleBox: { left: 74, top: 10.3, width: 13.6, height: 4.3 },
+    wave: {
+      style: "speakers",
+      left: 49.05,
+      top: 60.1,
+      width: 9.2,
+      height: 17.1,
+      lineBox: { left: 37.9, top: 61.7, width: 37.9, height: 14 },
+      avaSpot: { left: 39.1, top: 10, width: 3.6, height: 4 },
+      callerSpot: { left: 88.2, top: 10.3, width: 4, height: 4.3 },
+    },
+  },
+};
+
+/** show.json's scene with its preset's settings filled in under it. */
+function applyScenePreset(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const scene = raw as Record<string, unknown>;
+  const preset = SCENE_PRESETS[String(scene.preset ?? "")];
+  if (!preset) return raw;
+  const merged: Record<string, unknown> = { ...preset, ...scene };
+  for (const key of ["wave", "mouth"]) {
+    const own = scene[key];
+    if (preset[key] && (own === undefined || (typeof own === "object" && own && !Array.isArray(own)))) {
+      merged[key] = { ...(preset[key] as object), ...((own as object) ?? {}) };
+    }
+  }
+  return merged;
+}
+
+const SceneScreen = z.preprocess(applyScenePreset, SceneScreenFields);
 
 /** What the kiosk screen shows above the avatar. Text may use {{avatarName}}, {{company}} and {{eventName}}. */
 const KioskScreen = z.object({

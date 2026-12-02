@@ -690,9 +690,10 @@ body.scene-mode #suggestions button {
   display: none;
 }
 
-/* Version 3: visitors phone in, so there is nothing to tap; the start screen shows the number. */
+/* Version 3: visitors phone in, so there is nothing to tap and no mic bar ("Hold to talk", "Listening…");
+   the scene's own waves show who is talking, and the start screen shows the number. */
 body.phone-mode #start,
-body.phone-mode #talk,
+body.phone-mode #controls,
 body.phone-mode #suggestions {
   display: none;
 }

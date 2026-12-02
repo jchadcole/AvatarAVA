@@ -16,13 +16,21 @@ export function assetUrl(value: string, assetsBase: string, fallback = ""): stri
   return `${assetsBase}/${value.split("/").map(encodeURIComponent).join("/")}`;
 }
 
+/** The built-in pictures' bubble covers (made by scripts/scene-layers/bubble_cover.py). */
+const BUILT_IN_BUBBLE_COVERS: Record<string, string> = {
+  "/ava-scene.jpg": "/scene-layers/robot-bubble-cover.webp",
+  "/ava-scene-irs.jpg": "/scene-layers/irs-bubble-cover.webp",
+};
+
 /** The scene with every picture in it (the scene itself and its layers) as a URL. */
 export function sceneForKiosk(scene: Scene, assetsBase: string): Scene {
   const url = (value: string, fallback = "") => assetUrl(value, assetsBase, fallback);
   const { tv, headsetLogo, bot } = scene.layers;
+  const image = url(scene.image, "/ava-scene.jpg");
   return {
     ...scene,
-    image: url(scene.image, "/ava-scene.jpg"),
+    image,
+    bubbleCover: scene.bubbleCover ? url(scene.bubbleCover) : (BUILT_IN_BUBBLE_COVERS[image] ?? ""),
     layers: {
       tv: { ...tv, image: url(tv.image), mask: url(tv.mask), matte: url(tv.matte), wall: url(tv.wall) },
       headsetLogo: { ...headsetLogo, image: url(headsetLogo.image) },

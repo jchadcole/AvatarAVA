@@ -65,6 +65,17 @@ describe("scene layers", () => {
     expect(out.layers.headsetLogo.image).toBe("");
     expect(assetUrl("logo.png", "/x")).toBe("/x/logo.png");
   });
+
+  it("covers the built-in pictures' bubbles, and no one else's unless set", () => {
+    const cover = (scene: object) => sceneForKiosk(loadScreen(tempShow(scene), "t").scene, "/show-assets").bubbleCover;
+    expect(cover({})).toBe("/scene-layers/robot-bubble-cover.webp");
+    expect(cover({ preset: "irs-example" })).toBe("/scene-layers/irs-bubble-cover.webp");
+    expect(cover({ image: "uploads/mine.jpg" })).toBe("");
+    expect(cover({ image: "uploads/mine.jpg", bubbleCover: "uploads/mine-cover.webp" })).toBe("/show-assets/uploads/mine-cover.webp");
+    for (const file of ["robot-bubble-cover.webp", "irs-bubble-cover.webp"]) {
+      expect(fs.existsSync(path.join(publicDir, "scene-layers", file))).toBe(true);
+    }
+  });
 });
 
 describe("scene picture uploads", () => {

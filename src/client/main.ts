@@ -79,7 +79,17 @@ interface SceneConfig {
 
 /** Agency pictures over the scene (screen.scene.layers); an image of "" leaves the scene as it is. */
 interface SceneLayers {
-  tv: { image: string; box: SceneBox; mask: string; fit: "cover" | "contain"; color: string; softness: number };
+  tv: {
+    image: string;
+    box: SceneBox;
+    mask: string;
+    fit: "cover" | "contain";
+    color: string;
+    softness: number;
+    zoom: number;
+    x: number;
+    y: number;
+  };
   headsetLogo: { image: string; box: SceneBox; backing: string; size: number };
   bot: {
     image: string;
@@ -588,6 +598,9 @@ function placeLayers(layers: SceneLayers, place: (id: string, box: SceneBox) => 
     tv.style.setProperty("--tv-fit", layers.tv.fit);
     tv.style.setProperty("--tv-color", layers.tv.color);
     tv.style.setProperty("--tv-soft", String(layers.tv.softness));
+    tv.style.setProperty("--tv-zoom", String(layers.tv.zoom));
+    tv.style.setProperty("--tv-x", `${layers.tv.x}%`);
+    tv.style.setProperty("--tv-y", `${layers.tv.y}%`);
   }
 
   const logo = $("layer-logo");

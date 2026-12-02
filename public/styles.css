@@ -476,9 +476,11 @@ body.scene-mode #kiosk {
   width: 100%;
   height: 100%;
   object-fit: var(--tv-fit, cover);
+  object-position: var(--tv-x, 50%) var(--tv-y, 50%);
   /* The TV is in the background, so it is as soft as the rest of the room. */
   filter: blur(calc(var(--tv-soft, 1) * 0.1cqw)) saturate(0.95);
-  transform: scale(1.02);
+  transform: scale(calc(1.02 * var(--tv-zoom, 1)));
+  transform-origin: var(--tv-x, 50%) var(--tv-y, 50%);
 }
 
 /* Only the bot's top part shows (its box); the rest is behind the desk. */

@@ -135,7 +135,7 @@ function setupCall(settings: Partial<{ bargeIn: boolean; bargeInMinWords: number
     stt: { open: (_k, e) => ((events = e), { write: vi.fn(), close: vi.fn() }) },
     keyterms: [],
     line,
-    settings: { enabled: true, phoneNumber: "", maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400, ...settings },
+    settings: { enabled: true, phoneNumber: "", showCallBox: true, maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400, ...settings },
     voiceLine: async () => Buffer.alloc(4800),
     goodbye: "Bye!",
   });
@@ -220,5 +220,11 @@ describe("Version 3 phone settings (show.json \"phone\")", () => {
     const shows = path.resolve("shows");
     const show = loadShow(shows, "demo-phone");
     expect(show.screen.startPrompt).toContain(show.phone.phoneNumber || "Ava's number");
+  });
+
+  it("shows the call box unless a profile turns it off", () => {
+    const shows = path.resolve("shows");
+    expect(loadShow(shows, "demo-phone").phone.showCallBox).toBe(true);
+    expect(toPhoneShow(loadShow(shows, "demo-phone")).phone.showCallBox).toBe(true);
   });
 });

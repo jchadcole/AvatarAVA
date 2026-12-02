@@ -706,3 +706,12 @@ body.scene-mode.phone-mode #attract-sub {
   text-align: center;
   color: #fff;
 }
+
+/* Version 3 with the call box switched off on the admin page (phone.showCallBox). Staff error notes still show. */
+body.phone-mode.no-call-box #attract-sub {
+  display: none;
+}
+
+body.phone-mode.no-call-box #attract:has(#attract-status:empty) {
+  display: none;
+}

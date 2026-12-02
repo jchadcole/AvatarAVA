@@ -31,10 +31,15 @@ export function mulawToLinear(byte: number): number {
   return sign ? -magnitude : magnitude;
 }
 
-/** Low-pass taps for 24 kHz audio, cut off near 3.4 kHz (the phone band), windowed sinc. */
+/**
+ * Low-pass taps for 24 kHz audio before keeping every third sample, windowed sinc.
+ * Flat to 3.4 kHz and down 30 dB by 4 kHz (the 8 kHz line's limit), so the "s" and
+ * "x" sounds that live near the top of the phone band survive. (A shorter, gentler
+ * filter cut 6-10 dB there and made "Max" sound like "Mac".)
+ */
 const TAPS = (() => {
-  const n = 31;
-  const cutoff = 3400 / 24000;
+  const n = 127;
+  const cutoff = 3750 / 24000;
   const taps: number[] = [];
   for (let i = 0; i < n; i++) {
     const m = i - (n - 1) / 2;

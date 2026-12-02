@@ -28,6 +28,16 @@ describe("phone audio", () => {
     expect(peak).toBeGreaterThan(8000);
     expect(peak).toBeLessThan(11000);
   });
+
+  it("keeps the top of the phone band (the s in Max) and drops what would alias", () => {
+    const peakAt = (hz: number) => {
+      const pcm = Buffer.alloc(4800 * 2);
+      for (let i = 0; i < 4800; i++) pcm.writeInt16LE(Math.round(10000 * Math.sin((2 * Math.PI * hz * i) / 24000)), i * 2);
+      return Math.max(...[...pcm24kToMulaw8k(pcm).subarray(200, 1400)].map((b) => Math.abs(mulawToLinear(b))));
+    };
+    expect(peakAt(3400)).toBeGreaterThan(9000);
+    expect(peakAt(5000)).toBeLessThan(500);
+  });
 });
 
 class FakeSocket extends EventEmitter {

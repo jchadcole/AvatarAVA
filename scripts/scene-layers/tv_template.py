@@ -1,23 +1,19 @@
-"""Draws public/scene-layers/tv-template.png: the TV screen's shape (2:1) with the
-area that always shows (heads in front can cover the bottom corners)."""
+"""Draws public/scene-layers/tv-template.png: the TV screen's shape (16:9, the
+smaller TV the scene hangs on the wall) with a margin to keep words inside."""
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1600, 800
-SAFE = (128, 64, 1472, 680)  # left, top, right, bottom
+W, H = 1600, 900
+SAFE = (112, 72, 1488, 828)  # left, top, right, bottom
 FONT = "/usr/share/fonts/opentype/inter/Inter-SemiBold.otf"
 
 img = Image.new("RGB", (W, H), "#0a1f4d")
 d = ImageDraw.Draw(img, "RGBA")
-# Where heads in front of the TV can be.
-for cx in (300, 1300):
-    d.ellipse((cx - 260, 700, cx + 260, 1100), fill=(255, 255, 255, 28))
 big = ImageFont.truetype(FONT, 64)
 small = ImageFont.truetype(FONT, 30)
-d.text((W / 2, 300), "Your logo or screen here", font=big, fill="white", anchor="mm")
-d.text((W / 2, 390), "1600 × 800 px (2:1). Keep logos and words inside the dashed line.", font=small, fill=(255, 255, 255, 200), anchor="mm")
-d.text((W / 2, 440), "Fill the whole picture with your background color.", font=small, fill=(255, 255, 255, 200), anchor="mm")
-d.text((W / 2, 745), "Heads in front of the TV can cover these corners", font=small, fill=(255, 255, 255, 120), anchor="mm")
+d.text((W / 2, 380), "Your logo or screen here", font=big, fill="white", anchor="mm")
+d.text((W / 2, 470), "1600 × 900 px (16:9). Keep logos and words inside the dashed line.", font=small, fill=(255, 255, 255, 200), anchor="mm")
+d.text((W / 2, 520), "Fill the whole picture with your background color. The TV is small, so use big, bold text.", font=small, fill=(255, 255, 255, 200), anchor="mm")
 # Dashed safe area.
 x0, y0, x1, y1 = SAFE
 dash, gap = 24, 14

@@ -26,6 +26,8 @@ Versions follow [semantic versioning](https://semver.org/): while we are on 0.x,
 
 - Scene layers: the TV can be made bigger or moved, and the agents' heads, the plant and the painted speech bubbles stay in front of it. Each built-in scene has a scene-wide TV matte (`screen.scene.layers.tv.matte`, `public/scene-layers/*-tv-matte.png`, drawn by `scripts/scene-layers/tv_matte.py`) that stays lined up with the scene wherever the box goes; before, the screen-sized mask stretched with the box and slid off the heads. The TV card has Size, Wider, Left/right and Up/down sliders for the screen and "Put it back on the TV", separate from the sliders for the picture on it.
 
+- Scene layers: a TV picture now goes on a smaller 16:9 TV of its own that nothing overlaps (`screen.scene.layers.tv.style` "own", the default). The scene's big TV is painted out with a wall patch (`public/scene-layers/{robot,irs}-tv-wall.webp`, drawn by `scripts/scene-layers/tv_wall.py`) and the new TV, with a frame and a soft shadow, hangs at `ownBox`. The screen sliders keep it inside the clear part of the wall. Untick "Smaller TV that nothing overlaps" for the old behavior. The TV template is now 1600 × 900.
+
 ## [0.1.0] - 2026-11-30
 
 First tagged release: everything merged to `main` from the pilot PRs.

@@ -154,3 +154,8 @@ export function tvMask(tv: { box: Box; mask: string; matte?: string }): Record<s
     "-webkit-mask-position": "0 0",
   };
 }
+
+/** Where the TV layer goes: the smaller TV of its own ("own" style), or the scene's TV screen. */
+export function tvBox(tv: { style?: string; box: Box; ownBox?: Box }): Box {
+  return tv.style === "own" && tv.ownBox ? tv.ownBox : tv.box;
+}

@@ -111,6 +111,17 @@ const SceneTvLayer = z.object({
    * Used instead of `mask` when set; "" goes back to `mask`.
    */
   matte: z.string().default("/scene-layers/robot-tv-matte.png"),
+  /**
+   * "own" (default): the scene's big TV is painted out (`wall`) and a smaller TV
+   * with its own frame hangs at `ownBox`, where no head or bubble overlaps it.
+   * "scene": the picture goes on the scene's own TV screen (`box`, `mask`, `matte`).
+   */
+  style: z.enum(["own", "scene"]).default("own"),
+  /** Where the smaller TV hangs, frame included, in percent of the scene. */
+  ownBox: SceneBox.default({ left: 51.8, top: 10.4, width: 12, height: 12 }),
+  /** The wall that covers the scene's own TV for the "own" style (a picture with see-through heads), and where it goes. */
+  wall: z.string().default("/scene-layers/robot-tv-wall.webp"),
+  wallBox: SceneBox.default({ left: 46.6, top: 10.3, width: 22, height: 20.4 }),
   /** "cover" fills the screen and crops the image's edges; "contain" shows all of it on the screen's color. */
   fit: z.enum(["cover", "contain"]).default("cover"),
   /** Screen color around a "contain" image. */
@@ -250,7 +261,7 @@ export const SCENE_PRESETS: Record<string, Record<string, unknown>> = {
     },
     // The IRS scene's left side matches the robot scene's, so only its cut-outs differ.
     layers: {
-      tv: { mask: "/scene-layers/irs-tv-mask.png", matte: "/scene-layers/irs-tv-matte.png" },
+      tv: { mask: "/scene-layers/irs-tv-mask.png", matte: "/scene-layers/irs-tv-matte.png", wall: "/scene-layers/irs-tv-wall.webp" },
       bot: { plate: "/scene-layers/irs-plate.jpg", foreground: "/scene-layers/irs-foreground.webp" },
     },
   },

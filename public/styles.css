@@ -472,6 +472,16 @@ body.scene-mode #kiosk {
   mask-repeat: no-repeat;
 }
 
+/* The "own" style: a smaller TV with a frame, hung on the wall that covers the scene's TV. */
+#layer-tv.framed {
+  box-sizing: border-box;
+  border: 0.26cqw solid #121316;
+  border-radius: 0.22cqw;
+  box-shadow: 0 0.2cqw 0.8cqw rgb(0 0 0 / 0.4);
+  /* As soft as the rest of the out-of-focus room. */
+  filter: blur(0.04cqw);
+}
+
 #layer-tv img {
   width: 100%;
   height: 100%;

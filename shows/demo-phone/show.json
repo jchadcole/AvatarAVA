@@ -4,7 +4,7 @@
   "versionName": "Phone call",
   "eventName": "Demo Show",
   "company": "Genesys",
-  "avatarName": "Ava",
+  "avatarName": "IRIS",
   "renderer": "image",
   "avatarId": "",
   "anamAvatarId": "858440e2-e755-40fb-a638-8496645fd40a",
@@ -74,8 +74,8 @@
     "goodbye": "Thanks for chatting. Enjoy the rest of the show!"
   },
   "screen": {
-    "headline": "Meet AVA",
-    "accentText": "AVA",
+    "headline": "Meet IRIS",
+    "accentText": "IRIS",
     "accentColor": "#ff4f1f",
     "waveColor": "#5468ff",
     "backgroundColor": "#0b1626",
@@ -84,11 +84,13 @@
     "subtitle": "",
     "videoFit": "cover",
     "avatarShare": 0.6,
-    "avaName": "AVA",
+    "avaName": "IRIS",
     "visitorName": "You",
-    "startPrompt": "Call {{phoneNumber}} from your phone to talk to AVA.",
+    "startPrompt": "Call {{phoneNumber}} from your phone to talk to {{avatarName}}.",
     "scene": {
-      "idleText": "Hi! I'm AVA. What can I help you with?"
+      "preset": "irs-example",
+      "callerTitle": "Taxpayer",
+      "idleText": "Hi! I'm IRIS. What can I help you with?"
     }
   }
 }

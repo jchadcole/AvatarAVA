@@ -727,3 +727,10 @@ body.phone-mode.no-call-box #attract-sub {
 body.phone-mode.no-call-box #attract:has(#attract-status:empty) {
   display: none;
 }
+
+/* Version 3: during a call the panel has nothing to show (no mic bar, no suggestions; the
+   words are in the scene's bubbles), and with the call box off neither does the start screen. */
+body.scene-mode.phone-mode.in-visit #panel,
+body.scene-mode.phone-mode.no-call-box:not(.in-visit) #panel:has(#attract-status:empty) {
+  display: none;
+}

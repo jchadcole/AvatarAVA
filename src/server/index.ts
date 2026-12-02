@@ -113,10 +113,16 @@ function buildRuntime(name: string, show: ShowConfig): Runtime {
     );
   }
   const claude = new ClaudeBrain(client, env.claudeModel, env.claudeEffort, show);
+  /** With genesys.claudeBackup off, a turn the AVA doesn't answer gets no reply at all. */
+  const noReply: Brain = { async *reply() {} };
   /** Claude is shared by every kiosk; a Genesys AVA keeps one chat per kiosk, so each kiosk gets its own. */
   const makeBrain = (): Brain =>
     genesys
-      ? new FallbackBrain(new GenesysBrain({ ...genesys, origin: genesys.origin || undefined }), claude, "Claude")
+      ? new FallbackBrain(
+          new GenesysBrain({ ...genesys, origin: genesys.origin || undefined }),
+          show.genesys.claudeBackup ? claude : noReply,
+          show.genesys.claudeBackup ? "Claude" : "no one (Claude backup is off)",
+        )
       : claude;
   const deepgramVoice = env.deepgramTtsModel || show.voice;
   const elevenLabsVoice = env.elevenLabsVoiceId || show.elevenLabsVoiceId;
@@ -158,7 +164,7 @@ function announce(rt: Runtime): void {
   const { show } = rt;
   console.log(
     rt.genesys
-      ? `BRAIN: Genesys AVA via ${webMessagingUrl(rt.genesys.region, rt.genesys.deploymentId)}, Claude answers if it fails or takes over ${rt.genesys.replyTimeoutMs} ms.`
+      ? `BRAIN: Genesys AVA via ${webMessagingUrl(rt.genesys.region, rt.genesys.deploymentId)}, ${rt.genesys.claudeBackup ? "Claude answers" : "Ava stays quiet (Claude backup off)"} if it fails or takes over ${rt.genesys.replyTimeoutMs} ms.`
       : `BRAIN: Claude ${env.claudeModel}, not the Genesys AVA. shows/${rt.name}/show.json has "brain": "${show.brain}"${env.brain ? ` and .env has AVA_BRAIN=${env.brain}` : ""}; set it to "genesys" to use the AVA.`,
   );
   const face =

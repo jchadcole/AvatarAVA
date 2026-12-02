@@ -141,6 +141,12 @@ const TABS: { id: string; label: string; intro?: string; fields?: Field[] }[] = 
       { path: "genesys.deploymentId", label: "Genesys deployment ID", kind: "text" },
       { path: "genesys.origin", label: "Genesys origin", kind: "text" },
       {
+        path: "genesys.claudeBackup",
+        label: "Claude answers if the AVA doesn't",
+        kind: "onoff",
+        help: "On: Claude steps in when the Genesys AVA fails, is slow or sends nothing. Off: Ava stays quiet for that turn, so callers only ever hear the AVA's own answers.",
+      },
+      {
         path: "phone.enabled",
         label: "Phone calls (Version 3)",
         kind: "onoff",

@@ -343,6 +343,12 @@ export const ShowFile = z.object({
       waitForScreening: z.boolean().default(false),
       /** Sent when a visitor taps Start so the bot's welcome message is out of the way; "" turns it off. */
       warmUpText: z.string().default("Hello"),
+      /**
+       * true: Claude answers when the AVA fails, is slow or sends nothing. false: Ava stays
+       * quiet for that turn instead, so only the AVA's own words are ever spoken (Claude
+       * doesn't know the AVA's scenario and may contradict it).
+       */
+      claudeBackup: z.boolean().default(true),
     })
     .default({
       region: "",
@@ -352,6 +358,7 @@ export const ShowFile = z.object({
       quietMs: 800,
       waitForScreening: false,
       warmUpText: "Hello",
+      claudeBackup: true,
     }),
   /**
    * Version 3: visitors phone this profile's Ava from their own mobile. A Genesys Cloud

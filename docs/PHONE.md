@@ -155,6 +155,8 @@ article "Audio Connector overview" has the current steps.
 
 To make a phone version of another profile (your IRS one, say), use **New profile** on the admin page to copy it, then on the new profile's Ava tab set **Face** to `image` and **Phone calls** to On.
 
+**Claude backup.** If the AVA fails, is slow or sends nothing (for example after it has ended its own conversation), Claude answers that turn. Claude only knows the booth's knowledge files, so with an AVA that plays a scripted scenario (made-up account or refund details) it may contradict the AVA and say the details aren't real. To prevent that, set **Claude answers if the AVA doesn't** to Off on the Ava tab (`"genesys": {"claudeBackup": false}`); Ava then stays quiet for that turn.
+
 ## Not verified yet
 
 The pretend call (step 3) has been run end to end, with the kiosk page showing

@@ -24,7 +24,7 @@ export function sceneForKiosk(scene: Scene, assetsBase: string): Scene {
     ...scene,
     image: url(scene.image, "/ava-scene.jpg"),
     layers: {
-      tv: { ...tv, image: url(tv.image), mask: url(tv.mask) },
+      tv: { ...tv, image: url(tv.image), mask: url(tv.mask), matte: url(tv.matte) },
       headsetLogo: { ...headsetLogo, image: url(headsetLogo.image) },
       bot: { ...bot, image: url(bot.image), plate: url(bot.plate), foreground: url(bot.foreground) },
     },

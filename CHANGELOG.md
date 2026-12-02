@@ -24,6 +24,8 @@ Versions follow [semantic versioning](https://semver.org/): while we are on 0.x,
 
 - Scene layers: any picture now fits the TV screen. On upload, a picture with plain edges (a logo on a solid banner) is shown whole and the rest of the screen is filled with its own background color; a photo fills the screen. The TV card has "Show all of it" / "Fill the screen", Size, Left/right and Up/down sliders that move the picture live on the preview, "Match the picture's background color", plain guidance on size and shape, and a downloadable 1600 × 800 template (`public/scene-layers/tv-template.png`, drawn by `scripts/scene-layers/tv_template.py`). A Mass. DOR banner is included as a sample.
 
+- Scene layers: the TV can be made bigger or moved, and the agents' heads, the plant and the painted speech bubbles stay in front of it. Each built-in scene has a scene-wide TV matte (`screen.scene.layers.tv.matte`, `public/scene-layers/*-tv-matte.png`, drawn by `scripts/scene-layers/tv_matte.py`) that stays lined up with the scene wherever the box goes; before, the screen-sized mask stretched with the box and slid off the heads. The TV card has Size, Wider, Left/right and Up/down sliders for the screen and "Put it back on the TV", separate from the sliders for the picture on it.
+
 ## [0.1.0] - 2026-11-30
 
 First tagged release: everything merged to `main` from the pilot PRs.

@@ -819,3 +819,9 @@ textarea.invalid {
   margin: 4px 0 2px;
   font-size: 13px;
 }
+
+.layer-subhead {
+  margin: 12px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}

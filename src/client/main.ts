@@ -1,5 +1,5 @@
 import { createFace, createMirrorFace, unlockAudio, voiceLevel, type Face, type Renderer } from "./faces.ts";
-import { botMouth, botRects, flipSpan, visibleSpan } from "./sceneMath.ts";
+import { botMouth, botRects, flipSpan, tvMask, visibleSpan } from "./sceneMath.ts";
 
 type ServerMessage =
   | { type: "say"; text: string; audio: string }
@@ -83,6 +83,7 @@ interface SceneLayers {
     image: string;
     box: SceneBox;
     mask: string;
+    matte: string;
     fit: "cover" | "contain";
     color: string;
     softness: number;
@@ -592,9 +593,7 @@ function placeLayers(layers: SceneLayers, place: (id: string, box: SceneBox) => 
   if (layers.tv.image) {
     place("layer-tv", layers.tv.box);
     setSrc(tv.querySelector("img")!, layers.tv.image);
-    const mask = layers.tv.mask ? `url("${layers.tv.mask}")` : "none";
-    tv.style.setProperty("mask-image", mask);
-    tv.style.setProperty("-webkit-mask-image", mask);
+    for (const [key, value] of Object.entries(tvMask(layers.tv))) tv.style.setProperty(key, value);
     tv.style.setProperty("--tv-fit", layers.tv.fit);
     tv.style.setProperty("--tv-color", layers.tv.color);
     tv.style.setProperty("--tv-soft", String(layers.tv.softness));

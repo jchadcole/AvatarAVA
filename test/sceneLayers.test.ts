@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { loadScreen } from "../src/server/config.ts";
 import { describeChanges } from "../src/server/profiles.ts";
 import { assetUrl, saveUpload, sceneForKiosk, UploadError } from "../src/server/sceneAssets.ts";
-import { botMouth, botRects, mouthInPicture } from "../src/client/sceneMath.ts";
+import { botMouth, botRects, mouthInPicture, tvMask } from "../src/client/sceneMath.ts";
 
 const showsDir = path.join(import.meta.dirname, "..", "shows");
 const publicDir = path.join(import.meta.dirname, "..", "public");
@@ -150,5 +150,24 @@ describe("TV picture fit", () => {
   it("ships the Mass. DOR sample and the TV template", () => {
     expect(fs.existsSync(path.join(publicDir, "scene-layers", "examples", "tv-mass-dor.jpg"))).toBe(true);
     expect(fs.existsSync(path.join(publicDir, "scene-layers", "tv-template.png"))).toBe(true);
+  });
+});
+
+describe("TV matte", () => {
+  it("uses the scene-wide matte of each built-in scene, lined up with the box wherever it goes", () => {
+    expect(loadScreen(tempShow(), "t").scene.layers.tv.matte).toBe("/scene-layers/robot-tv-matte.png");
+    expect(loadScreen(tempShow({ preset: "irs-example" }), "t").scene.layers.tv.matte).toBe("/scene-layers/irs-tv-matte.png");
+    for (const name of ["robot-tv-matte.png", "irs-tv-matte.png"]) {
+      expect(fs.existsSync(path.join(publicDir, "scene-layers", name))).toBe(true);
+    }
+    const style = tvMask({ box: { left: 40, top: 8, width: 30, height: 25 }, mask: "/m.png", matte: "/matte.png" });
+    expect(style["mask-size"]).toBe("100cqw 100cqh");
+    expect(style["mask-position"]).toBe("calc(-40 * 1cqw) calc(-8 * 1cqh)");
+  });
+
+  it("falls back to the screen mask stretched over the box without a matte", () => {
+    const style = tvMask({ box: { left: 40, top: 8, width: 30, height: 25 }, mask: "/m.png", matte: "" });
+    expect(style["mask-image"]).toBe('url("/m.png")');
+    expect(style["mask-size"]).toBe("100% 100%");
   });
 });

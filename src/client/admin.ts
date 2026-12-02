@@ -153,6 +153,12 @@ const TABS: { id: string; label: string; intro?: string; fields?: Field[] }[] = 
         help: "On: visitors phone Ava from their own mobile and the kiosk shows the call on the robot scene (needs Face: image). The kiosk has no Start or talk button.",
       },
       { path: "phone.phoneNumber", label: "Number visitors call", kind: "text", help: "Shown on the start screen wherever the text says {{phoneNumber}}." },
+      {
+        path: "phone.showCallBox",
+        label: "Show the \"Call … from your phone\" box",
+        kind: "onoff",
+        help: "Off hides the box with the number at the bottom of the start screen. Kiosks update as soon as you save (after the current call ends, if one is on screen).",
+      },
       { path: "phone.greeting", label: "Phone greeting", kind: "textarea", help: "What Ava says when she answers with Claude as the brain (the Genesys AVA uses its own welcome)." },
       { path: "phone.idleResetSeconds", label: "Hang up after silence (seconds)", kind: "number", min: 10, step: 1 },
       { path: "phone.maxCallMinutes", label: "Longest call (minutes)", kind: "number", min: 1, step: 1 },

@@ -288,7 +288,7 @@ app.get("/api/show", (_req, res) => {
     prewarm,
     renderer,
     /** Version 3: visits are phone calls, shown on the scene; the kiosk has no Start or talk button. */
-    phone: phone ? { number: phone.settings.phoneNumber } : null,
+    phone: phone ? { number: phone.settings.phoneNumber, showCallBox: phone.settings.showCallBox } : null,
     voice: voiceName,
   });
 });

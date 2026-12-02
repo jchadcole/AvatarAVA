@@ -370,6 +370,8 @@ export const ShowFile = z.object({
       enabled: z.boolean().default(false),
       /** The number visitors dial, for the start screen ({{phoneNumber}} in screen text). */
       phoneNumber: z.string().default(""),
+      /** false hides the start screen's "Call … from your phone" box (screen.startPrompt), e.g. while the number is not answering. */
+      showCallBox: z.boolean().default(true),
       /** Spoken first when the brain is Claude. The Genesys AVA greets callers itself. */
       greeting: z.string().optional(),
       /** Replaces kiosk lines that mention the screen or the booth, e.g. "tap one of the options". */
@@ -385,7 +387,7 @@ export const ShowFile = z.object({
       /** Silence that ends the caller's sentence. Lower answers sooner but may cut slow talkers off. */
       endpointingMs: z.number().int().min(10).max(5000).default(400),
     })
-    .default({ enabled: false, phoneNumber: "", cannedLines: {}, maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400 }),
+    .default({ enabled: false, phoneNumber: "", showCallBox: true, cannedLines: {}, maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400 }),
   greeting: z.string(),
   suggestedQuestions: z.array(z.string()).default([]),
   keyterms: z.array(z.string()).default([]),

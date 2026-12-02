@@ -1224,7 +1224,7 @@ interface ShowInfo {
   prewarm: boolean;
   renderer: Renderer;
   /** Version 3: visits are phone calls to this number; null for walk-up profiles. */
-  phone?: { number: string } | null;
+  phone?: { number: string; showCallBox: boolean } | null;
   voice: string;
 }
 
@@ -1272,6 +1272,7 @@ function applyShow(info: ShowInfo): void {
   startButton.textContent = screen.startButton || "Start";
   // Version 3: a visit starts when someone phones in, so there is nothing to tap.
   document.body.classList.toggle("phone-mode", Boolean(info.phone));
+  document.body.classList.toggle("no-call-box", info.phone?.showCallBox === false);
   sandboxBadge.hidden = !info.sandbox;
   prewarm = Boolean(info.prewarm);
   setSuggestions(startSuggestions);

@@ -14,7 +14,9 @@ type ServerMessage =
   /** Version 3: a visitor phoned in; show their call. It ends with end_visit. */
   | { type: "call_started" }
   /** Version 3: how loud the caller is, for their side of the wave. */
-  | { type: "caller_level"; level: number };
+  | { type: "caller_level"; level: number }
+  /** Today's usage limit is reached (hosted demo): show why and go back to the start screen. */
+  | { type: "limit"; text: string };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const video = $<HTMLVideoElement>("avatar");
@@ -184,6 +186,11 @@ function handle(message: ServerMessage): void {
       break;
     case "call_started":
       startCall();
+      break;
+    case "limit":
+      limitText = message.text;
+      attractStatus.textContent = message.text;
+      // A visit in progress ends with the end_visit that follows.
       break;
     case "caller_level":
       // The caller's side of the wave moves while they talk, even before their words are recognized.
@@ -1020,7 +1027,11 @@ function reportError(message: string): void {
 /** The longest a visitor waits after tapping Start before we say something went wrong. */
 const START_TIMEOUT_MS = 20000;
 
+/** Set when the server says today's limit is reached; the visit being started is dropped. */
+let limitText: string | null = null;
+
 async function startVisit(): Promise<void> {
+  limitText = null;
   // The image scene plays the voice in this page, which browsers only allow after a tap.
   if (document.body.classList.contains("scene-mode")) unlockAudio();
   startButton.disabled = true;
@@ -1044,13 +1055,21 @@ async function startVisit(): Promise<void> {
       }, START_TIMEOUT_MS),
     );
     session = await Promise.race([opening, timeout]);
+    if (limitText) {
+      // Refused while the face was loading: close it straight away (it bills while open).
+      const refused = session;
+      session = null;
+      void refused.stop().catch(() => {});
+      attractStatus.textContent = limitText;
+      return;
+    }
     attractStatus.textContent = "";
     document.body.classList.add("in-visit");
     send({ type: "start_visit", faceMs: Math.round(performance.now() - tappedAt) });
   } catch (err) {
     console.error("[kiosk] Start failed:", err);
     reportError(`Start failed: ${describe(err)}`);
-    attractStatus.textContent = "The avatar is taking a break. Please ask a booth teammate.";
+    attractStatus.textContent = limitText ?? "The avatar is taking a break. Please ask a booth teammate.";
     session = null;
     send({ type: "visit_cancelled" });
     // A session that turns up after we gave up is closed, not left running (and billing).

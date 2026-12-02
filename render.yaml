@@ -1,0 +1,82 @@
+# Render Blueprint for the Ava kiosk (kiosk, admin page, backstage screen and the
+# Version 3 phone line, all on one HTTPS address). Setup steps: docs/RENDER.md.
+# Secret values are never in this file: Render asks for each "sync: false" value
+# when the Blueprint is first created, and they live in the service's Environment tab.
+services:
+  - type: web
+    name: avatar-ava
+    runtime: node
+    # A persistent disk needs a paid instance; the free plan also sleeps after 15
+    # idle minutes, which would drop phone calls and wipe admin edits.
+    plan: starter
+    region: oregon
+    branch: main
+    autoDeploy: true
+    buildCommand: npm ci --include=dev && npm run build:client
+    startCommand: npx tsx src/server/index.ts
+    healthCheckPath: /api/health
+    # Profiles (shows/), uploaded pictures, the change log, transcripts and the
+    # usage count live here so they survive every deploy and restart.
+    disk:
+      name: ava-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SHOWS_DIR
+        value: /var/data/shows
+      - key: LOG_DIR
+        value: /var/data/logs
+      # Render gives each service one public port, so phone calls share the kiosk's.
+      - key: PHONE_PORT
+        value: same
+      # Only the first start uses it; after that the admin page's pick wins.
+      - key: SHOW
+        value: demo-scene
+      - key: KIOSK_ID
+        value: render
+      # Daily limits so a shared link can't run up the Claude, ElevenLabs and Deepgram bills.
+      - key: MAX_VISITS_PER_DAY
+        value: "100"
+      - key: MAX_TURNS_PER_DAY
+        value: "600"
+      - key: USAGE_TIME_ZONE
+        value: America/New_York
+      - key: KIOSK_ACCESS_DAYS
+        value: "14"
+      - key: CLAUDE_MODEL
+        value: claude-opus-5-5
+      - key: CLAUDE_EFFORT
+        value: low
+      - key: CLAUDE_CLASSIFIER_MODEL
+        value: claude-haiku-4-5
+      - key: DEEPGRAM_STT_MODEL
+        value: nova-3
+      - key: ELEVENLABS_MODEL
+        value: eleven_flash_v2_5
+      - key: LIVEAVATAR_SANDBOX
+        value: "true"
+      - key: LIVEAVATAR_VIDEO_QUALITY
+        value: high
+      # ---- Secrets: Render asks for these when the Blueprint is created ----
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: DEEPGRAM_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: KIOSK_ACCESS_CODE
+        sync: false
+      - key: AUDIO_CONNECTOR_API_KEY
+        sync: false
+      # Optional: only for the human-avatar Version 1 (leave blank otherwise).
+      - key: LIVEAVATAR_API_KEY
+        sync: false
+      - key: ANAM_API_KEY
+        sync: false
+      # Optional: only these caller numbers reach Ava on Version 3.
+      - key: PHONE_ALLOWED_CALLERS
+        sync: false

@@ -123,3 +123,34 @@ export function mouthInPicture(picture: Box, mouth: Box, flip: boolean): Box {
   };
   return flip ? { ...m, left: 100 - m.left - m.width } : m;
 }
+
+/**
+ * The CSS mask for the TV layer. A scene-wide matte is sized to the scene and
+ * shifted by the box's place, so it stays lined up with the picture wherever the
+ * box goes (the layer's container is the scene, so 1cqw is 1% of its width).
+ * Otherwise the screen-sized mask is stretched over the box.
+ */
+export function tvMask(tv: { box: Box; mask: string; matte?: string }): Record<string, string> {
+  if (tv.matte) {
+    const image = `url("${tv.matte}")`;
+    const size = "100cqw 100cqh";
+    const position = `calc(${-tv.box.left} * 1cqw) calc(${-tv.box.top} * 1cqh)`;
+    return {
+      "mask-image": image,
+      "-webkit-mask-image": image,
+      "mask-size": size,
+      "-webkit-mask-size": size,
+      "mask-position": position,
+      "-webkit-mask-position": position,
+    };
+  }
+  const image = tv.mask ? `url("${tv.mask}")` : "none";
+  return {
+    "mask-image": image,
+    "-webkit-mask-image": image,
+    "mask-size": "100% 100%",
+    "-webkit-mask-size": "100% 100%",
+    "mask-position": "0 0",
+    "-webkit-mask-position": "0 0",
+  };
+}

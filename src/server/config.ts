@@ -103,6 +103,14 @@ const SceneTvLayer = z.object({
    * in front of it, like heads), so people in front stay in front. "" for none.
    */
   mask: z.string().default("/scene-layers/robot-tv-mask.png"),
+  /**
+   * The same for the whole scene: white where the back wall (and so a TV picture)
+   * can be seen, clear where something stands in front of it (heads, plants, the
+   * painted speech bubbles, the caller's side). It stays lined up with the scene
+   * wherever the box is moved or resized, so those stay in front of a bigger TV.
+   * Used instead of `mask` when set; "" goes back to `mask`.
+   */
+  matte: z.string().default("/scene-layers/robot-tv-matte.png"),
   /** "cover" fills the screen and crops the image's edges; "contain" shows all of it on the screen's color. */
   fit: z.enum(["cover", "contain"]).default("cover"),
   /** Screen color around a "contain" image. */
@@ -242,7 +250,7 @@ export const SCENE_PRESETS: Record<string, Record<string, unknown>> = {
     },
     // The IRS scene's left side matches the robot scene's, so only its cut-outs differ.
     layers: {
-      tv: { mask: "/scene-layers/irs-tv-mask.png" },
+      tv: { mask: "/scene-layers/irs-tv-mask.png", matte: "/scene-layers/irs-tv-matte.png" },
       bot: { plate: "/scene-layers/irs-plate.jpg", foreground: "/scene-layers/irs-foreground.webp" },
     },
   },

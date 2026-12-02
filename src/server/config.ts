@@ -118,7 +118,7 @@ const SceneTvLayer = z.object({
    */
   style: z.enum(["own", "scene"]).default("own"),
   /** Where the smaller TV hangs, frame included, in percent of the scene. */
-  ownBox: SceneBox.default({ left: 51.8, top: 10.4, width: 12, height: 12 }),
+  ownBox: SceneBox.default({ left: 50.55, top: 10, width: 14.5, height: 14.5 }),
   /** The wall that covers the scene's own TV for the "own" style (a picture with see-through heads), and where it goes. */
   wall: z.string().default("/scene-layers/robot-tv-wall.webp"),
   wallBox: SceneBox.default({ left: 46.6, top: 10.3, width: 22, height: 20.4 }),

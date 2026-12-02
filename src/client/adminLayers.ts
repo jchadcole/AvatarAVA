@@ -122,7 +122,7 @@ const DEFAULT_BOT_BOX: Box = { left: 2.24, top: 25.37, width: 22.9, height: 58.4
 /** Where the scene's own TV screen is (screen.scene.layers.tv.box's default); the screen's sliders start from it. */
 const DEFAULT_TV_BOX: Box = { left: 47.4, top: 11.4, width: 20.3, height: 18.4 };
 /** Where the smaller TV of its own hangs by default (screen.scene.layers.tv.ownBox's default). */
-const DEFAULT_OWN_TV_BOX: Box = { left: 51.8, top: 10.4, width: 12, height: 12 };
+const DEFAULT_OWN_TV_BOX: Box = { left: 50.55, top: 10, width: 14.5, height: 14.5 };
 /** The part of the wall a smaller TV can use without any head, the plant or a bubble in front of it. */
 const CLEAR_WALL = { left: 47.2, top: 1, right: 68, bottom: 27 };
 

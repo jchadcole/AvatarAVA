@@ -176,7 +176,7 @@ describe("smaller TV of its own", () => {
   it("is the default, with a wall patch for each built-in scene", () => {
     const robot = loadScreen(tempShow(), "t").scene.layers.tv;
     expect(robot.style).toBe("own");
-    expect(robot.ownBox).toEqual({ left: 51.8, top: 10.4, width: 12, height: 12 });
+    expect(robot.ownBox).toEqual({ left: 50.55, top: 10, width: 14.5, height: 14.5 });
     expect(robot.wall).toBe("/scene-layers/robot-tv-wall.webp");
     expect(loadScreen(tempShow({ preset: "irs-example" }), "t").scene.layers.tv.wall).toBe("/scene-layers/irs-tv-wall.webp");
     for (const name of ["robot-tv-wall.webp", "irs-tv-wall.webp"]) {
@@ -186,7 +186,7 @@ describe("smaller TV of its own", () => {
 
   it("hangs at ownBox, or on the scene's TV with the scene style", () => {
     const box = { left: 47.4, top: 11.4, width: 20.3, height: 18.4 };
-    const ownBox = { left: 51.8, top: 10.4, width: 12, height: 12 };
+    const ownBox = { left: 50.55, top: 10, width: 14.5, height: 14.5 };
     expect(tvBox({ style: "own", box, ownBox })).toEqual(ownBox);
     expect(tvBox({ style: "scene", box, ownBox })).toEqual(box);
   });

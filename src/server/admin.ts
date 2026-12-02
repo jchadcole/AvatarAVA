@@ -22,6 +22,8 @@ export interface AdminHost {
   overrides(): string[];
   /** One line on what the active profile is running, e.g. its face, voice and brain. */
   summary(): Record<string, string>;
+  /** Speaks `text` with an ElevenLabs voice, as a WAV file, so the admin page can play a sample. Throws without ELEVENLABS_API_KEY. */
+  voiceSample(voiceId: string, text: string): Promise<Buffer>;
 }
 
 /**
@@ -114,6 +116,22 @@ export function adminRouter(host: AdminHost, auth: AdminAuth): express.Router {
       avaName: files.show.screen.avaName,
       avatarName: files.show.avatarName,
     });
+  });
+
+  /** A short clip of an ElevenLabs voice, so a voice can be heard before it is saved to a profile. */
+  router.post("/voice-sample", async (req, res) => {
+    const voiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim() : "";
+    const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 300) : "";
+    if (!/^[A-Za-z0-9]{10,40}$/.test(voiceId)) throw new ProfileError("That is not an ElevenLabs voice ID.");
+    if (!text) throw new ProfileError("There is nothing to say.");
+    let audio: Buffer;
+    try {
+      audio = await host.voiceSample(voiceId, text);
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    res.type("audio/wav").send(audio);
   });
 
   router.get("/profiles/:name/history", (req, res) => {

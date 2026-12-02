@@ -47,7 +47,7 @@ interface Revision {
   changes: string[];
 }
 
-type Kind = "text" | "textarea" | "lines" | "color" | "number" | "select";
+type Kind = "text" | "textarea" | "lines" | "color" | "number" | "select" | "voice";
 
 interface Field {
   path: string;
@@ -59,6 +59,27 @@ interface Field {
   max?: number;
   step?: number;
 }
+
+/**
+ * ElevenLabs voices offered by name on the Ava tab. The premade ones come with
+ * every ElevenLabs account; on a paid plan their audio may be used commercially.
+ * Any other voice in the account's library can still be typed in as an ID.
+ */
+const ELEVENLABS_VOICES: { group: string; id: string; name: string }[] = [
+  { group: "Female", id: "Qm3vYqvY6yNUsbo2dIyn", name: "Ava: clear, warm educator (American)" },
+  { group: "Female", id: "EXAVITQu4vr4xnSDxMaL", name: "Sarah: mature, reassuring (American)" },
+  { group: "Female", id: "XrExE9yKIg1WjnnlVkGX", name: "Matilda: knowledgeable, professional (American)" },
+  { group: "Female", id: "hpp4J3VqNfWAUOO0d1Us", name: "Bella: professional, bright, warm (American)" },
+  { group: "Female", id: "Xb7hH8MSUJpSbSDYk0k2", name: "Alice: clear, engaging (British)" },
+  { group: "Male", id: "cjVigY5qzO86Huf0OWal", name: "Eric: smooth, trustworthy (American)" },
+  { group: "Male", id: "iP95p4xoKVk53GoZ742B", name: "Chris: charming, down to earth (American)" },
+  { group: "Male", id: "nPczCjzI2devNBz1zQrb", name: "Brian: deep, resonant, comforting (American)" },
+  { group: "Male", id: "bIHbv24MWmeRgasZH58o", name: "Will: relaxed, optimistic, young (American)" },
+  { group: "Male", id: "CwhRBWXzGAHq8TQ4Fs17", name: "Roger: laid back, casual (American)" },
+  { group: "Male", id: "onwK4e9ZLuTAKqWW03F9", name: "Daniel: steady broadcaster (British)" },
+  { group: "Male", id: "JBFqnCBsd6RMkjVDRZzb", name: "George: warm storyteller (British)" },
+];
+const OTHER_VOICE = "__other__";
 
 const PLACEHOLDERS = "{{avatarName}}, {{company}} and {{eventName}} are filled in from the Ava tab.";
 
@@ -133,8 +154,18 @@ const TABS: { id: string; label: string; intro?: string; fields?: Field[] }[] = 
       { path: "renderer", label: "Face", kind: "select", options: ["liveavatar", "anam", "image"] },
       { path: "avatarId", label: "LiveAvatar avatar ID", kind: "text" },
       { path: "anamAvatarId", label: "Anam avatar ID", kind: "text" },
-      { path: "elevenLabsVoiceId", label: "ElevenLabs voice ID", kind: "text" },
-      { path: "voice", label: "Deepgram voice (backup)", kind: "text" },
+      {
+        path: "elevenLabsVoiceId",
+        label: "ElevenLabs voice",
+        kind: "voice",
+        help: "Pick a female or male voice, or Other to paste any voice ID from your ElevenLabs library. Play speaks a sample before you save.",
+      },
+      {
+        path: "voice",
+        label: "Deepgram voice (backup)",
+        kind: "text",
+        help: "Spoken only if ElevenLabs fails. Match the voice above: aura-2-orpheus-en or aura-2-arcas-en are male, aura-2-thalia-en or aura-2-asteria-en are female.",
+      },
       { path: "language", label: "Language", kind: "text" },
       { path: "brain", label: "Brain", kind: "select", options: ["claude", "genesys"] },
       { path: "genesys.region", label: "Genesys region", kind: "text" },
@@ -465,6 +496,80 @@ function render(): void {
   updateSaveBar();
 }
 
+/** A named list of ElevenLabs voices, a box for any other voice ID, and a button that plays a sample. */
+function voicePicker(field: Field, id: string, value: string): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "voice-wrap";
+  const select = document.createElement("select");
+  select.id = id;
+  for (const group of ["Female", "Male"]) {
+    const optgroup = document.createElement("optgroup");
+    optgroup.label = group;
+    for (const voice of ELEVENLABS_VOICES.filter((v) => v.group === group)) optgroup.append(new Option(voice.name, voice.id));
+    select.append(optgroup);
+  }
+  select.append(new Option("Other (paste a voice ID)", OTHER_VOICE));
+  const known = ELEVENLABS_VOICES.some((v) => v.id === value);
+  select.value = known ? value : OTHER_VOICE;
+
+  const custom = document.createElement("input");
+  custom.type = "text";
+  custom.placeholder = "ElevenLabs voice ID";
+  custom.setAttribute("aria-label", `${field.label} ID`);
+  custom.value = known ? "" : value;
+  custom.hidden = known;
+
+  const play = document.createElement("button");
+  play.type = "button";
+  play.textContent = "Play";
+  const status = document.createElement("span");
+  status.className = "voice-status";
+
+  const current = () => (select.value === OTHER_VOICE ? custom.value.trim() : select.value);
+  const update = () => {
+    custom.hidden = select.value !== OTHER_VOICE;
+    set(draft!.show, field.path, current());
+    updateSaveBar();
+  };
+  select.addEventListener("change", () => {
+    update();
+    if (select.value === OTHER_VOICE) custom.focus();
+  });
+  custom.addEventListener("input", update);
+
+  let audio: HTMLAudioElement | null = null;
+  play.addEventListener("click", async () => {
+    const voiceId = current();
+    if (!voiceId) return;
+    audio?.pause();
+    play.disabled = true;
+    status.textContent = "Loading…";
+    try {
+      const name = String(get(draft!.show, "avatarName") ?? get(loaded!.effective, "avatarName") ?? "Ava");
+      const res = await fetch("/api/admin/voice-sample", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}) },
+        body: JSON.stringify({ voiceId, text: `Hi! I'm ${name}. Thanks for stopping by. What can I help you with today?` }),
+        credentials: "same-origin",
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || `Sample failed (${res.status})`);
+      }
+      audio = new Audio(URL.createObjectURL(await res.blob()));
+      await audio.play();
+      status.textContent = "";
+    } catch (err) {
+      status.textContent = err instanceof Error ? err.message : String(err);
+    } finally {
+      play.disabled = false;
+    }
+  });
+
+  wrap.append(select, custom, play, status);
+  return wrap;
+}
+
 function fieldRow(field: Field): HTMLElement {
   const row = document.createElement("div");
   row.className = `field ${field.kind}`;
@@ -477,6 +582,16 @@ function fieldRow(field: Field): HTMLElement {
   const own = get(draft!.show, field.path);
   const value = own ?? get(loaded!.effective, field.path) ?? "";
   let input: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+  if (field.kind === "voice") {
+    row.append(voicePicker(field, id, String(value)));
+    if (field.help) {
+      const help = document.createElement("p");
+      help.className = "help";
+      help.textContent = field.help;
+      row.append(help);
+    }
+    return row;
+  }
   if (field.kind === "textarea" || field.kind === "lines") {
     input = document.createElement("textarea");
     input.rows = field.kind === "lines" ? 5 : 3;

@@ -21,7 +21,7 @@ import { createLiteSessionToken } from "./liveavatar.ts";
 import { SourceMatcher } from "./sources.ts";
 import { TranscriptLog } from "./transcriptLog.ts";
 import { readBuildInfo, versionLabel } from "./version.ts";
-import { DeepgramStt, DeepgramTts, ElevenLabsTts, elevenLabsPlanCheck, FallbackTts, type Stt, type Tts } from "./voice.ts";
+import { DeepgramStt, DeepgramTts, ElevenLabsTts, elevenLabsPlanCheck, FallbackTts, pcmToWav, type Stt, type Tts } from "./voice.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const env = readEnv();
@@ -175,7 +175,7 @@ const app = express();
 app.use(express.json());
 app.get(["/admin", "/admin.html"], (_req, res) => {
   // No framing (clickjacking), no inline or outside scripts, no caching of the page.
-  res.setHeader("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader("Cache-Control", "no-store");
@@ -460,6 +460,11 @@ app.use(
         voice: current.voiceName,
         brain: current.genesys ? `Genesys AVA (${current.genesys.region}), Claude as backup` : `Claude ${env.claudeModel}`,
       }),
+      voiceSample: async (voiceId, text) => {
+        if (!env.elevenLabsApiKey) throw new Error("ELEVENLABS_API_KEY is not set, so there is no ElevenLabs voice to play.");
+        const pcm = await new ElevenLabsTts(env.elevenLabsApiKey, voiceId, env.elevenLabsModel).synthesize(text, AbortSignal.timeout(15000));
+        return pcmToWav(pcm);
+      },
     },
     adminAuth,
   ),

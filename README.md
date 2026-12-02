@@ -138,7 +138,7 @@ Sandbox mode only allows LiveAvatar's sample avatar. To show your own host:
 2. Copy the new avatar's ID into `"avatarId"` in `shows/<show>/show.json`.
 3. Set `LIVEAVATAR_SANDBOX=false` in `.env` and restart. The server log prints which avatar it is using.
 
-The avatar's voice comes from ElevenLabs when `ELEVENLABS_API_KEY` is set (`"elevenLabsVoiceId"` in `show.json`, default "Brian"), otherwise from Deepgram (`"voice"`). Pick a voice that suits the person; any voice in your ElevenLabs voice library works, including a licensed clone of the presenter. If ElevenLabs fails or is slow, that line is spoken with the Deepgram voice instead, and after three failures in a row the kiosk stays on Deepgram for a minute before trying again, so the avatar never goes silent.
+The avatar's voice comes from ElevenLabs when `ELEVENLABS_API_KEY` is set (`"elevenLabsVoiceId"` in `show.json`, default "Brian"), otherwise from Deepgram (`"voice"`). Pick a voice that suits the person; any voice in your ElevenLabs voice library works, including a licensed clone of the presenter. On the admin page's Ava tab, **ElevenLabs voice** lists named female and male voices (or Other for any voice ID), and **Play** speaks a short sample in that voice before you save; set the Deepgram backup to a voice of the same gender. If ElevenLabs fails or is slow, that line is spoken with the Deepgram voice instead, and after three failures in a row the kiosk stays on Deepgram for a minute before trying again, so the avatar never goes silent.
 
 ## Comparing faces: LiveAvatar or Anam
 

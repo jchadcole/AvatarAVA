@@ -65,6 +65,10 @@ npm start              # http://localhost:3000
 
 The kiosk server runs on the booth PC. Open it full screen in Chrome kiosk mode, for example `chrome --kiosk --autoplay-policy=no-user-gesture-required http://localhost:3000`.
 
+### Hosted for remote visitors (Render)
+
+`render.yaml` runs the same server on Render with one HTTPS address for the kiosk, admin page and Version 3 phone line, profiles on a persistent disk, an access code for visitors (`KIOSK_ACCESS_CODE`) and daily usage limits (`MAX_VISITS_PER_DAY`, `MAX_TURNS_PER_DAY`). Setup and the Genesys change are in [docs/RENDER.md](docs/RENDER.md).
+
 ## Backstage screen
 
 Open `http://localhost:3000/backstage.html` on a second screen (or in a second Chrome window on the same PC) to show what happens under the hood while the avatar talks:

@@ -20,10 +20,11 @@ function git(root: string, args: string[]): string | null {
   }
 }
 
-/** What build is running: read once at startup. APP_COMMIT overrides git, for copies made without .git. */
+/** What build is running: read once at startup. APP_COMMIT (or Render's RENDER_GIT_COMMIT) overrides git, for copies made without .git. */
 export function readBuildInfo(root: string, env: NodeJS.ProcessEnv = process.env): BuildInfo {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { version?: string };
-  const fromEnv = env.APP_COMMIT?.trim();
+  // Render deploys without .git but says which commit it built.
+  const fromEnv = env.APP_COMMIT?.trim() || env.RENDER_GIT_COMMIT?.trim().slice(0, 7);
   const commit = fromEnv || git(root, ["rev-parse", "--short", "HEAD"]) || "unknown";
   const modified = !fromEnv && commit !== "unknown" && (git(root, ["status", "--porcelain", "--untracked-files=no"]) ?? "") !== "";
   return { version: pkg.version ?? "0.0.0", commit, modified, startedAt: new Date().toISOString() };

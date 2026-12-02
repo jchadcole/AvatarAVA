@@ -10,6 +10,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { adminRouter, StartError } from "./admin.ts";
 import { sceneForKiosk } from "./sceneAssets.ts";
 import { AdminAuth } from "./adminAuth.ts";
+import { KioskGate, positiveInt, seedShows, UsageCap } from "./hosting.ts";
 import { ProfileStore } from "./profiles.ts";
 import { ClaudeBrain, type Brain } from "./brain.ts";
 import { loadShow, pickGenesys, pickRenderer, readEnv, type Renderer, type ShowConfig } from "./config.ts";
@@ -33,7 +34,17 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const env = readEnv();
 const build = readBuildInfo(root);
 console.log(`Ava ${versionLabel(build)}`);
-const showsDir = path.join(root, "shows");
+/**
+ * Profiles live in the repo's shows/ folder, or in SHOWS_DIR when set (on Render,
+ * a folder on the persistent disk, so admin edits, uploaded pictures and the change
+ * log survive deploys). Profiles that ship with the code are copied there once.
+ */
+const repoShowsDir = path.join(root, "shows");
+const showsDir = process.env.SHOWS_DIR ? path.resolve(root, process.env.SHOWS_DIR) : repoShowsDir;
+if (showsDir !== repoShowsDir) {
+  const copied = seedShows(repoShowsDir, showsDir);
+  console.log(`PROFILES: kept in ${showsDir}${copied.length ? `; copied in from the code: ${copied.join(", ")}` : ""}.`);
+}
 const store = new ProfileStore(showsDir);
 
 if (!env.deepgramApiKey) throw new Error("DEEPGRAM_API_KEY is required for speech-to-text and text-to-speech.");
@@ -46,6 +57,15 @@ if (env.elevenLabsApiKey) {
 }
 const stt = new DeepgramStt(env.deepgramApiKey, env.deepgramSttModel, "en");
 const log = new TranscriptLog(path.resolve(root, env.logDir));
+/** Public hosting (Render): an access code for the kiosk, and a daily cap on visits and questions. */
+const gate = new KioskGate(process.env.KIOSK_ACCESS_CODE, positiveInt(process.env.KIOSK_ACCESS_DAYS));
+if (gate.problem) console.warn(`ACCESS: ${gate.problem} Nobody can sign in to the kiosk until it is fixed.`);
+const usage = new UsageCap(
+  path.join(path.resolve(root, env.logDir), "usage.json"),
+  { visitsPerDay: positiveInt(process.env.MAX_VISITS_PER_DAY), turnsPerDay: positiveInt(process.env.MAX_TURNS_PER_DAY) },
+  process.env.USAGE_TIME_ZONE || "UTC",
+);
+const LIMIT_TEXT = "Ava has had a busy day and is resting now. Please try again tomorrow.";
 const insights = new InsightHub();
 /** A voice and the fixed lines it has already said, kept across profile switches. */
 interface Voice {
@@ -178,7 +198,9 @@ function announce(rt: Runtime): void {
     console.log(
       `PHONE: Version 3 takes calls${rt.phone.settings.phoneNumber ? ` on ${rt.phone.settings.phoneNumber}` : ""}; the kiosk shows each call (no Start button, no sound). ` +
         (phoneKey || phoneAllowNoKey
-          ? `Audio Connector endpoint: ws://localhost:${phonePort}/audio-connector (Genesys reaches it through ngrok on port ${phonePort}; only calls use that port).`
+          ? publicUrl
+            ? `Audio Connector Base Connection URI: ${publicUrl.replace(/^http/, "ws")}/audio-connector`
+            : `Audio Connector endpoint: ws://localhost:${phonePort}/audio-connector (Genesys reaches it through ngrok on port ${phonePort}; ${phoneShared ? "it shares the kiosk's port" : "only calls use that port"}).`
           : "AUDIO_CONNECTOR_API_KEY is not set in .env, so calls are refused. See docs/PHONE.md."),
     );
   }
@@ -199,8 +221,14 @@ function announce(rt: Runtime): void {
 
 /** Version 3: the key Genesys's Audio Connector must send, and who may call. */
 const phoneKey = process.env.AUDIO_CONNECTOR_API_KEY || "";
-/** Calls come in on their own port, so ngrok exposes only the phone line, never the kiosk or admin page. */
-const phonePort = Number(process.env.PHONE_PORT ?? env.port + 1);
+/**
+ * Calls come in on their own port, so ngrok exposes only the phone line, never the kiosk or admin page.
+ * PHONE_PORT=same puts calls on the kiosk's port instead, for hosts with one public port (Render).
+ */
+const phoneShared = (process.env.PHONE_PORT ?? "").trim().toLowerCase() === "same" || Number(process.env.PHONE_PORT) === env.port;
+const phonePort = phoneShared ? env.port : Number(process.env.PHONE_PORT || env.port + 1);
+/** The public address (Render sets RENDER_EXTERNAL_URL), for telling you the Base Connection URI. */
+const publicUrl = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "").replace(/\/$/, "");
 const phoneAllowNoKey = (process.env.PHONE_ALLOW_NO_KEY ?? "").toLowerCase() === "true";
 /** Optional: only these caller numbers reach Ava (digits only, compared on the last 10). */
 const allowedCallers = (process.env.PHONE_ALLOWED_CALLERS ?? "")
@@ -216,7 +244,12 @@ let current = buildRuntime(startName, loadShow(showsDir, startName));
 announce(current);
 
 const app = express();
+// Behind Render's (or another host's) proxy: real visitor addresses for sign-in lockouts, and HTTPS cookies.
+if (process.env.RENDER || process.env.TRUST_PROXY) app.set("trust proxy", Number(process.env.TRUST_PROXY) || 1);
 app.use(express.json());
+app.get("/access", gate.page);
+app.post("/access", express.urlencoded({ extended: false, limit: "4kb" }), gate.login);
+app.use(gate.guard);
 app.get(["/admin", "/admin.html"], (_req, res) => {
   // No framing (clickjacking), no inline or outside scripts, no caching of the page.
   res.setHeader("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -231,7 +264,7 @@ app.use("/show-assets", (req, res, next) => current.assets(req, res, next));
 // Which build is running, for checking a kiosk at a show. No secrets here.
 app.get(["/api/version", "/api/health"], (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ ok: true, ...build, label: versionLabel(build), profile: current.name });
+  res.json({ ok: true, ...build, label: versionLabel(build), profile: current.name, ...(usage.enabled ? { usageToday: usage.counts() } : {}) });
 });
 
 app.get("/api/show", (_req, res) => {
@@ -296,7 +329,17 @@ const wss = new WebSocketServer({ noServer: true });
 const backstage = new WebSocketServer({ noServer: true });
 server.on("upgrade", (req, socket, head) => {
   const route = new URL(req.url ?? "/", "http://kiosk").pathname;
+  // Version 3 calls on the kiosk's port (PHONE_PORT=same): the Audio Connector has its own key, not the kiosk code.
+  if (phoneShared && (route === "/audio-connector" || route.startsWith("/audio-connector/"))) {
+    acceptCall(req, socket, head);
+    return;
+  }
   const target = route === "/ws" ? wss : route === "/backstage-ws" ? backstage : null;
+  if (target && !gate.allowed(req)) {
+    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
   if (!target) {
     socket.destroy();
     return;
@@ -382,6 +425,14 @@ wss.on("connection", (socket) => {
   kiosk.conversation = newConversation(kiosk, current);
   kiosks.add(kiosk);
 
+  /** Today's limit is reached: tell the page, and end any visit without another answer. */
+  const refuse = () => {
+    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: "limit", text: LIMIT_TEXT }));
+    if (kiosk.inVisit) kiosk.conversation.endVisit("staff");
+    else kiosk.conversation.cancelVisit();
+    kiosk.inVisit = false;
+  };
+
   socket.on("message", (data, isBinary) => {
     const conversation = kiosk.conversation;
     if (isBinary) {
@@ -396,6 +447,10 @@ wss.on("connection", (socket) => {
     }
     switch (message.type) {
       case "visit_starting":
+        if (!kiosk.inVisit && !usage.startVisit()) {
+          refuse();
+          break;
+        }
         // A new visitor always gets the latest profile.
         if (!kiosk.inVisit) catchUp(kiosk);
         kiosk.inVisit = true;
@@ -407,6 +462,10 @@ wss.on("connection", (socket) => {
         catchUp(kiosk);
         break;
       case "start_visit":
+        if (!kiosk.inVisit && !usage.startVisit()) {
+          refuse();
+          break;
+        }
         if (!kiosk.inVisit) catchUp(kiosk);
         kiosk.inVisit = true;
         void kiosk.conversation.greet(typeof message.faceMs === "number" ? message.faceMs : undefined);
@@ -415,10 +474,13 @@ wss.on("connection", (socket) => {
         conversation.startListening();
         break;
       case "ptt_end":
-        void conversation.stopListening();
+        if (usage.turn()) void conversation.stopListening();
+        else refuse();
         break;
       case "ask":
-        if (typeof message.text === "string") void conversation.handleVisitor(message.text);
+        if (typeof message.text !== "string") break;
+        if (usage.turn()) void conversation.handleVisitor(message.text);
+        else refuse();
         break;
       case "staff_reset":
         if (shownCall && shownCall.kiosks.has(kiosk)) shownCall.end();
@@ -522,6 +584,10 @@ calls.on("connection", (ws, req) => {
     const digits = (params.participant?.ani ?? "").replace(/\D/g, "").slice(-10);
     if (allowedCallers.length && !allowedCallers.includes(digits)) {
       console.warn(`PHONE: call from ${caller} is not in PHONE_ALLOWED_CALLERS; hanging up.`);
+      return null;
+    }
+    if (!usage.startVisit()) {
+      console.warn(`PHONE: call from ${caller} hung up: today's visit limit (MAX_VISITS_PER_DAY) is reached.`);
       return null;
     }
     const label = `call from ${caller}`;
@@ -639,19 +705,21 @@ calls.on("connection", (ws, req) => {
   });
 });
 
-// The phone port serves nothing but the Audio Connector WebSocket.
-const phoneServer = http.createServer((_req, res) => {
-  res.statusCode = 404;
-  res.end();
-});
-phoneServer.on("upgrade", (req, socket, head) => {
-  const route = new URL(req.url ?? "/", "http://phone").pathname;
-  // Genesys appends the Connector ID set in the call flow, so accept anything under /audio-connector.
-  if (route === "/audio-connector" || route.startsWith("/audio-connector/")) acceptCall(req, socket, head);
-  else socket.destroy();
-});
-phoneServer.on("error", (err) => console.warn(`PHONE: could not open port ${phonePort} for calls (${err.message}). Set PHONE_PORT in .env to a free port.`));
-phoneServer.listen(phonePort);
+// The phone port serves nothing but the Audio Connector WebSocket (unless calls share the kiosk's port).
+if (!phoneShared) {
+  const phoneServer = http.createServer((_req, res) => {
+    res.statusCode = 404;
+    res.end();
+  });
+  phoneServer.on("upgrade", (req, socket, head) => {
+    const route = new URL(req.url ?? "/", "http://phone").pathname;
+    // Genesys appends the Connector ID set in the call flow, so accept anything under /audio-connector.
+    if (route === "/audio-connector" || route.startsWith("/audio-connector/")) acceptCall(req, socket, head);
+    else socket.destroy();
+  });
+  phoneServer.on("error", (err) => console.warn(`PHONE: could not open port ${phonePort} for calls (${err.message}). Set PHONE_PORT in .env to a free port.`));
+  phoneServer.listen(phonePort);
+}
 
 const adminAuth = new AdminAuth(process.env.ADMIN_PASSWORD || undefined);
 app.use(
@@ -688,6 +756,11 @@ app.use(
 );
 
 server.listen(env.port, () => {
+  if (gate.enabled) console.log("ACCESS: the kiosk and backstage pages ask for KIOSK_ACCESS_CODE.");
+  if (usage.enabled) {
+    const { visitsPerDay, turnsPerDay } = usage.limits;
+    console.log(`USAGE: at most ${[visitsPerDay && `${visitsPerDay} visits`, turnsPerDay && `${turnsPerDay} questions`].filter(Boolean).join(" and ")} a day (${process.env.USAGE_TIME_ZONE || "UTC"}).`);
+  }
   console.log(`${current.show.avatarName} kiosk for ${current.show.eventName} on http://localhost:${env.port}`);
   console.log(`Backstage screen on http://localhost:${env.port}/backstage.html`);
   console.log(

@@ -1,5 +1,5 @@
 import { createFace, createMirrorFace, unlockAudio, voiceLevel, type Face, type Renderer } from "./faces.ts";
-import { botMouth, botRects, flipSpan, tvMask, visibleSpan } from "./sceneMath.ts";
+import { botMouth, botRects, flipSpan, tvBox, tvMask, visibleSpan } from "./sceneMath.ts";
 
 type ServerMessage =
   | { type: "say"; text: string; audio: string }
@@ -84,6 +84,10 @@ interface SceneLayers {
     box: SceneBox;
     mask: string;
     matte: string;
+    style: "own" | "scene";
+    ownBox: SceneBox;
+    wall: string;
+    wallBox: SceneBox;
     fit: "cover" | "contain";
     color: string;
     softness: number;
@@ -589,11 +593,21 @@ function setSrc(img: HTMLImageElement, url: string): void {
 /** Shows or hides the agency layers (TV, headset logo, bot) and puts each in its box. */
 function placeLayers(layers: SceneLayers, place: (id: string, box: SceneBox) => void): void {
   const tv = $("layer-tv");
+  const wall = $<HTMLImageElement>("layer-tv-wall");
+  // The "own" style paints out the scene's TV and hangs a smaller one that nothing overlaps.
+  const own = Boolean(layers.tv.image) && layers.tv.style === "own";
   tv.hidden = !layers.tv.image;
+  wall.hidden = !own || !layers.tv.wall;
+  tv.classList.toggle("framed", own);
+  if (own && layers.tv.wall) {
+    place("layer-tv-wall", layers.tv.wallBox);
+    setSrc(wall, layers.tv.wall);
+  }
   if (layers.tv.image) {
-    place("layer-tv", layers.tv.box);
+    place("layer-tv", tvBox(layers.tv));
     setSrc(tv.querySelector("img")!, layers.tv.image);
-    for (const [key, value] of Object.entries(tvMask(layers.tv))) tv.style.setProperty(key, value);
+    const mask = own ? tvMask({ box: layers.tv.box, mask: "", matte: "" }) : tvMask(layers.tv);
+    for (const [key, value] of Object.entries(mask)) tv.style.setProperty(key, value);
     tv.style.setProperty("--tv-fit", layers.tv.fit);
     tv.style.setProperty("--tv-color", layers.tv.color);
     tv.style.setProperty("--tv-soft", String(layers.tv.softness));

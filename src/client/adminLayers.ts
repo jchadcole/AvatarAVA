@@ -6,7 +6,7 @@
  * and the change log can roll it back.
  */
 import { edgeColor, guessFacing, hasTransparency, removeBackground } from "./cutout.ts";
-import { botMouth, botRects, flipSpan, mouthInPicture, tvMask, visibleSpan, type Box } from "./sceneMath.ts";
+import { botMouth, botRects, flipSpan, mouthInPicture, tvBox, tvMask, visibleSpan, type Box } from "./sceneMath.ts";
 
 type Json = Record<string, unknown>;
 
@@ -19,7 +19,7 @@ interface PreviewScene {
   titleSize: number;
   mouth: Box & { enabled: boolean };
   layers: {
-    tv: { image: string; box: Box; mask: string; matte: string; fit: string; color: string; softness: number; zoom: number; x: number; y: number };
+    tv: { image: string; box: Box; mask: string; matte: string; style: string; ownBox: Box; wall: string; wallBox: Box; fit: string; color: string; softness: number; zoom: number; x: number; y: number };
     headsetLogo: { image: string; box: Box; backing: string; size: number };
     bot: { image: string; box: Box; plate: string; foreground: string; flip: boolean; show: number; mouth: Box & { enabled: boolean } };
   };
@@ -69,15 +69,15 @@ const LAYERS: LayerInfo[] = [
     what: "The picture on the TV behind the agents, e.g. the agency's own screen or seal. People in front of the TV stay in front.",
     tips: [
       "Any picture works: it is fitted onto the TV for you. A picture with plain edges (a logo on a solid color) is shown whole, and the rest of the screen is filled with that color; a photo fills the screen.",
-      "Best shape: 2:1 landscape, 1600 × 800 px. Download the template below to make one.",
-      "Keep logos and words inside the middle of the screen (the template's dashed line): heads in front of the TV can cover its lower corners.",
+      "Best shape: 16:9, 1600 × 900 px, like a real TV. Download the template below to make one.",
+      "Keep logos and words inside the template's dashed line, and fill the whole picture with your background color.",
       "The TV is in the background and slightly blurred, so use big, bold shapes and few words. Small print won't be readable.",
       "JPG, PNG or WebP, under 2 MB. No transparency needed.",
     ],
     example: "/scene-layers/examples/tv-agency.jpg",
     exampleName: "example agency screen",
     samples: [{ name: "Mass. DOR banner", image: "/scene-layers/examples/tv-mass-dor.jpg" }],
-    template: { label: "Download the TV template (1600 × 800 PNG)", href: "/scene-layers/tv-template.png" },
+    template: { label: "Download the TV template (1600 × 900 PNG)", href: "/scene-layers/tv-template.png" },
   },
   {
     id: "headsetLogo",
@@ -121,6 +121,19 @@ const BASE = "screen.scene.layers";
 const DEFAULT_BOT_BOX: Box = { left: 2.24, top: 25.37, width: 22.9, height: 58.4 };
 /** Where the scene's own TV screen is (screen.scene.layers.tv.box's default); the screen's sliders start from it. */
 const DEFAULT_TV_BOX: Box = { left: 47.4, top: 11.4, width: 20.3, height: 18.4 };
+/** Where the smaller TV of its own hangs by default (screen.scene.layers.tv.ownBox's default). */
+const DEFAULT_OWN_TV_BOX: Box = { left: 50.55, top: 10, width: 14.5, height: 14.5 };
+/** The part of the wall a smaller TV can use without any head, the plant or a bubble in front of it. */
+const CLEAR_WALL = { left: 47.2, top: 1, right: 68, bottom: 27 };
+
+/** Keeps a smaller TV, frame included, inside the clear part of the wall. */
+function clampToWall(box: Box): Box {
+  const width = Math.min(box.width, CLEAR_WALL.right - CLEAR_WALL.left);
+  const height = Math.min(box.height, CLEAR_WALL.bottom - CLEAR_WALL.top);
+  const left = Math.min(Math.max(box.left, CLEAR_WALL.left), CLEAR_WALL.right - width);
+  const top = Math.min(Math.max(box.top, CLEAR_WALL.top), CLEAR_WALL.bottom - height);
+  return { left, top, width, height };
+}
 
 export function layersPane(host: LayersHost): HTMLElement {
   const wrap = document.createElement("div");
@@ -185,9 +198,11 @@ export function layersPane(host: LayersHost): HTMLElement {
     const parts: HTMLElement[] = [];
     parts.push(img(bot.image && bot.plate ? bot.plate : scene.image, "layers-base", null));
     if (tv.image) {
-      const box = el("div", "lp-tv", tv.box);
+      const own = tv.style === "own";
+      if (own && tv.wall) parts.push(img(tv.wall, "lp-wall", tv.wallBox));
+      const box = el("div", own ? "lp-tv framed" : "lp-tv", tvBox(tv));
       box.style.background = tv.color;
-      for (const [key, value] of Object.entries(tvMask(tv))) box.style.setProperty(key, value);
+      if (!own) for (const [key, value] of Object.entries(tvMask(tv))) box.style.setProperty(key, value);
       const pic = img(tv.image, "", null);
       styleTv(pic, tv);
       box.append(pic);
@@ -220,7 +235,7 @@ export function layersPane(host: LayersHost): HTMLElement {
     for (const layer of LAYERS) {
       const data = scene.layers[layer.id];
       if (!data.image) continue;
-      parts.push(handle(layer.id, data.box, layer.title));
+      parts.push(handle(layer.id, layer.id === "tv" ? tvBox(scene.layers.tv) : data.box, layer.title));
     }
     if (bot.image) {
       const pic = parts.find((p) => p.classList.contains("lp-bot"))?.querySelector("img");
@@ -328,12 +343,14 @@ export function layersPane(host: LayersHost): HTMLElement {
     } else if (node) {
       Object.assign(node.style, pct(box));
       // The scene-wide matte stays lined up with the scene as the TV moves.
-      if (id === "tv") for (const [key, value] of Object.entries(tvMask({ ...preview!.scene.layers.tv, box }))) node.style.setProperty(key, value);
+      const tv = preview!.scene.layers.tv;
+      if (id === "tv" && tv.style !== "own") for (const [key, value] of Object.entries(tvMask({ ...tv, box }))) node.style.setProperty(key, value);
     }
   }
 
   function currentBox(id: Handle): Box {
     const layers = preview!.scene.layers;
+    if (id === "tv") return tvBox(layers.tv);
     return id === "mouth" ? layers.bot.mouth : layers[id].box;
   }
 
@@ -344,6 +361,12 @@ export function layersPane(host: LayersHost): HTMLElement {
       const mouth = preview!.scene.layers.bot.mouth;
       Object.assign(mouth, r);
       host.set(`${BASE}.bot.mouth`, { ...(currentOwn("bot.mouth") as Json), enabled: mouth.enabled, ...r });
+    } else if (id === "tv" && preview!.scene.layers.tv.style === "own") {
+      // The smaller TV stays where nothing overlaps it.
+      const c = clampToWall(r);
+      const kept = { left: round(c.left), top: round(c.top), width: round(c.width), height: round(c.height) };
+      preview!.scene.layers.tv.ownBox = kept;
+      host.set(`${BASE}.tv.ownBox`, kept);
     } else {
       preview!.scene.layers[id].box = r;
       host.set(`${BASE}.${id}.box`, r);
@@ -363,7 +386,7 @@ export function layersPane(host: LayersHost): HTMLElement {
 
   /** The TV screen's shape (width / height), from its box on the scene. */
   function tvAspect(): number {
-    const { box } = preview!.scene.layers.tv;
+    const box = tvBox(preview!.scene.layers.tv);
     return (box.width * preview!.scene.aspectRatio) / box.height;
   }
 
@@ -414,8 +437,9 @@ export function layersPane(host: LayersHost): HTMLElement {
   function tvScreenSliders(): HTMLElement {
     const wrap = document.createElement("div");
     wrap.className = "layer-sliders";
-    const base = DEFAULT_TV_BOX;
-    const now = preview!.scene.layers.tv.box;
+    const own = preview!.scene.layers.tv.style === "own";
+    const base = own ? DEFAULT_OWN_TV_BOX : DEFAULT_TV_BOX;
+    const now = tvBox(preview!.scene.layers.tv);
     const baseAr = base.width / base.height;
     const values = {
       size: Math.round((now.height / base.height) * 100),
@@ -430,9 +454,10 @@ export function layersPane(host: LayersHost): HTMLElement {
       const cy = base.top + base.height / 2 + values.y;
       const box = { left: cx - width / 2, top: cy - height / 2, width, height };
       setBox("tv", box);
+      const placed = tvBox(preview!.scene.layers.tv);
       const handleNode = frame.querySelector<HTMLElement>('[data-handle="tv"]');
-      if (handleNode) Object.assign(handleNode.style, pct(box));
-      reflow("tv", preview!.scene.layers.tv.box);
+      if (handleNode) Object.assign(handleNode.style, pct(placed));
+      reflow("tv", placed);
     };
     const slider = (label: string, key: keyof typeof values, min: number, max: number, step: number, unit: string) => {
       const row = document.createElement("label");
@@ -458,11 +483,23 @@ export function layersPane(host: LayersHost): HTMLElement {
     title.textContent = "The screen";
     const help = document.createElement("p");
     help.className = "help";
-    help.textContent =
-      "Make the TV bigger or move it. The agents' heads, the plant and the speech bubbles stay in front of it, as they are in the room.";
+    help.textContent = own
+      ? "Size and place the TV on the wall. It always stays where no head, plant or speech bubble overlaps it, so all of it can be seen."
+      : "Make the TV bigger or move it. The agents' heads, the plant and the speech bubbles stay in front of it, as they are in the room.";
+    const style = document.createElement("label");
+    style.className = "layer-check";
+    const styleBox = document.createElement("input");
+    styleBox.type = "checkbox";
+    styleBox.checked = own;
+    styleBox.addEventListener("change", () => {
+      host.set(`${BASE}.tv.style`, styleBox.checked ? "own" : "scene");
+      host.changed();
+      void refresh();
+    });
+    style.append(styleBox, document.createTextNode(" Smaller TV that nothing overlaps (untick to use the scene's big TV)"));
     const reset = document.createElement("button");
     reset.className = "link";
-    reset.textContent = "Put it back on the TV";
+    reset.textContent = own ? "Put it back in its spot" : "Put it back on the TV";
     reset.addEventListener("click", () => {
       setBox("tv", { ...base });
       draw();
@@ -470,11 +507,12 @@ export function layersPane(host: LayersHost): HTMLElement {
     });
     wrap.append(
       title,
+      style,
       help,
-      slider("Size", "size", 60, 200, 1, "%"),
+      slider("Size", "size", own ? 50 : 60, own ? 170 : 200, 1, "%"),
       slider("Wider", "shape", 60, 160, 1, "%"),
       slider("Left / right", "x", -15, 15, 0.1, ""),
-      slider("Up / down", "y", -12, 12, 0.1, ""),
+      slider("Up / down", "y", own ? -9 : -12, own ? 9 : 12, 0.1, ""),
       reset,
     );
     return wrap;
@@ -763,7 +801,7 @@ export function layersPane(host: LayersHost): HTMLElement {
       }
     }
     card.append(note);
-    if (data.image) card.append(numbers(layer.id, data.box), ...extras(layer.id));
+    if (data.image) card.append(numbers(layer.id, layer.id === "tv" ? tvBox(preview!.scene.layers.tv) : data.box), ...extras(layer.id));
     card.addEventListener("focusin", () => {
       selected = layer.id;
       frame.querySelectorAll<HTMLElement>(".lp-handle").forEach((n) => n.classList.toggle("selected", n.dataset.handle === layer.id));

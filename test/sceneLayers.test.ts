@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { loadScreen } from "../src/server/config.ts";
 import { describeChanges } from "../src/server/profiles.ts";
 import { assetUrl, saveUpload, sceneForKiosk, UploadError } from "../src/server/sceneAssets.ts";
-import { botMouth, botRects, mouthInPicture, tvMask } from "../src/client/sceneMath.ts";
+import { botMouth, botRects, mouthInPicture, tvBox, tvMask } from "../src/client/sceneMath.ts";
 
 const showsDir = path.join(import.meta.dirname, "..", "shows");
 const publicDir = path.join(import.meta.dirname, "..", "public");
@@ -169,5 +169,25 @@ describe("TV matte", () => {
     const style = tvMask({ box: { left: 40, top: 8, width: 30, height: 25 }, mask: "/m.png", matte: "" });
     expect(style["mask-image"]).toBe('url("/m.png")');
     expect(style["mask-size"]).toBe("100% 100%");
+  });
+});
+
+describe("smaller TV of its own", () => {
+  it("is the default, with a wall patch for each built-in scene", () => {
+    const robot = loadScreen(tempShow(), "t").scene.layers.tv;
+    expect(robot.style).toBe("own");
+    expect(robot.ownBox).toEqual({ left: 50.55, top: 10, width: 14.5, height: 14.5 });
+    expect(robot.wall).toBe("/scene-layers/robot-tv-wall.webp");
+    expect(loadScreen(tempShow({ preset: "irs-example" }), "t").scene.layers.tv.wall).toBe("/scene-layers/irs-tv-wall.webp");
+    for (const name of ["robot-tv-wall.webp", "irs-tv-wall.webp"]) {
+      expect(fs.existsSync(path.join(publicDir, "scene-layers", name))).toBe(true);
+    }
+  });
+
+  it("hangs at ownBox, or on the scene's TV with the scene style", () => {
+    const box = { left: 47.4, top: 11.4, width: 20.3, height: 18.4 };
+    const ownBox = { left: 50.55, top: 10, width: 14.5, height: 14.5 };
+    expect(tvBox({ style: "own", box, ownBox })).toEqual(ownBox);
+    expect(tvBox({ style: "scene", box, ownBox })).toEqual(box);
   });
 });

@@ -191,6 +191,108 @@ export class DeepgramStt implements Stt {
   }
 }
 
+/** A continuous transcript of one audio stream, cut into utterances at pauses. */
+export interface LiveTranscript {
+  /** PCM 16-bit, 16 kHz, mono. */
+  write(pcm: Buffer): void;
+  close(): void;
+}
+
+export interface LiveStt {
+  /**
+   * onPartial gets the current utterance so far; onUtterance gets each finished
+   * utterance once the speaker pauses.
+   */
+  stream(opts: { keyterms: string[]; onPartial(text: string): void; onUtterance(text: string): void }): LiveTranscript;
+}
+
+/**
+ * Deepgram live transcription of a call's far end (the AVA's voice in Version 3),
+ * open for the whole call. Pauses end an utterance (endpointing, plus
+ * UtteranceEnd as a backstop when there is background noise).
+ */
+export class DeepgramLiveStt implements LiveStt {
+  constructor(
+    private readonly apiKey: string,
+    private readonly model: string,
+    private readonly language: string,
+    private readonly endpointingMs = 400,
+  ) {}
+
+  stream(opts: { keyterms: string[]; onPartial(text: string): void; onUtterance(text: string): void }): LiveTranscript {
+    const url = new URL("wss://api.deepgram.com/v1/listen");
+    url.searchParams.set("model", this.model);
+    url.searchParams.set("language", this.language);
+    url.searchParams.set("encoding", "linear16");
+    url.searchParams.set("sample_rate", "16000");
+    url.searchParams.set("channels", "1");
+    url.searchParams.set("smart_format", "true");
+    url.searchParams.set("interim_results", "true");
+    url.searchParams.set("endpointing", String(this.endpointingMs));
+    url.searchParams.set("utterance_end_ms", "1000");
+    for (const term of opts.keyterms) url.searchParams.append("keyterm", term);
+
+    const socket = new WebSocket(url, { headers: { Authorization: `Token ${this.apiKey}` } });
+    const pending: Buffer[] = [];
+    let finals: string[] = [];
+    let lastAudio = Date.now();
+    const endUtterance = () => {
+      const text = finals.join(" ").trim();
+      finals = [];
+      if (text) opts.onUtterance(text);
+    };
+    // Deepgram closes a stream that hears nothing for 10 seconds.
+    const keepAlive = setInterval(() => {
+      if (socket.readyState === WebSocket.OPEN && Date.now() - lastAudio > 4000) socket.send(JSON.stringify({ type: "KeepAlive" }));
+    }, 4000);
+    keepAlive.unref?.();
+
+    socket.on("open", () => {
+      for (const chunk of pending.splice(0)) socket.send(chunk);
+    });
+    socket.on("message", (data) => {
+      let msg: { type?: string; is_final?: boolean; speech_final?: boolean; channel?: { alternatives?: { transcript?: string }[] } };
+      try {
+        msg = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+      if (msg.type === "UtteranceEnd") {
+        endUtterance();
+        return;
+      }
+      if (msg.type !== "Results") return;
+      const text = msg.channel?.alternatives?.[0]?.transcript ?? "";
+      if (msg.is_final && text) finals.push(text);
+      const sofar = [...finals, msg.is_final ? "" : text].join(" ").trim();
+      if (sofar) opts.onPartial(sofar);
+      if (msg.speech_final) endUtterance();
+    });
+    socket.on("error", (err) => console.warn(`CALL TRANSCRIPT: Deepgram error ${(err as Error).message}`));
+    socket.on("close", () => {
+      clearInterval(keepAlive);
+      endUtterance();
+    });
+
+    return {
+      write(pcm) {
+        lastAudio = Date.now();
+        if (socket.readyState === WebSocket.OPEN) socket.send(pcm);
+        else if (socket.readyState === WebSocket.CONNECTING) pending.push(pcm);
+      },
+      close() {
+        clearInterval(keepAlive);
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: "CloseStream" }));
+          socket.close();
+        } else if (socket.readyState === WebSocket.CONNECTING) {
+          socket.once("open", () => socket.close());
+        }
+      },
+    };
+  }
+}
+
 /**
  * Says whether the ElevenLabs account can be used at a show. Audio made on the
  * free plan carries no commercial rights (even after upgrading), so the booth

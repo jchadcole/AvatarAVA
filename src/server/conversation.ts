@@ -13,8 +13,8 @@ export type ServerMessage =
   | { type: "interrupt" }
   | { type: "state"; state: "idle" | "listening" | "thinking" | "speaking" }
   | { type: "caption"; role: "visitor" | "avatar"; text: string }
-  /** The visitor's words so far, while they are still talking; the final caption replaces it. */
-  | { type: "caption_partial"; role: "visitor"; text: string }
+  /** Words so far, while someone is still talking; the final caption replaces it. "avatar" only on a voice call (Version 3). */
+  | { type: "caption_partial"; role: "visitor" | "avatar"; text: string }
   /** The tap-to-ask buttons to show now; an empty list hides them. */
   | { type: "suggestions"; items: string[] }
   | { type: "end_visit"; reason: "idle" | "strikes" | "staff" };

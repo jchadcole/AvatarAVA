@@ -106,6 +106,11 @@ export class AdminAuth {
     res.json({ csrfToken: session.csrf });
   };
 
+  /** True when this request comes from a signed-in admin page (for links such as the Genesys sign-in). */
+  signedIn(req: Request): boolean {
+    return !this.offReason && this.valid(req) !== null;
+  }
+
   /** Guards every other admin call: a live session, and for changes the CSRF token and a same-site origin. */
   require = (req: Request, res: Response, next: NextFunction): void => {
     if (this.refuseIfOff(res)) return;

@@ -11,7 +11,18 @@ import { sceneForKiosk } from "./sceneAssets.ts";
 import { AdminAuth } from "./adminAuth.ts";
 import { ProfileStore } from "./profiles.ts";
 import { ClaudeBrain, type Brain } from "./brain.ts";
-import { loadShow, pickGenesys, pickRenderer, readEnv, type Renderer, type ShowConfig } from "./config.ts";
+import {
+  loadShow,
+  pickGenesys,
+  pickGenesysVoice,
+  pickRenderer,
+  readEnv,
+  type GenesysVoiceSettings,
+  type Renderer,
+  type ShowConfig,
+} from "./config.ts";
+import { CallConversation } from "./callConversation.ts";
+import { GenesysVoiceAuth, isLoopback, type VoiceClient } from "./genesysVoice.ts";
 import { Conversation, warmLines } from "./conversation.ts";
 import { FallbackBrain, GenesysBrain, webMessagingUrl } from "./genesys.ts";
 import { InputClassifier } from "./guardrails.ts";
@@ -21,7 +32,7 @@ import { createLiteSessionToken } from "./liveavatar.ts";
 import { SourceMatcher } from "./sources.ts";
 import { TranscriptLog } from "./transcriptLog.ts";
 import { readBuildInfo, versionLabel } from "./version.ts";
-import { DeepgramStt, DeepgramTts, ElevenLabsTts, elevenLabsPlanCheck, FallbackTts, type Stt, type Tts } from "./voice.ts";
+import { DeepgramLiveStt, DeepgramStt, DeepgramTts, ElevenLabsTts, elevenLabsPlanCheck, FallbackTts, type Stt, type Tts } from "./voice.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const env = readEnv();
@@ -75,6 +86,8 @@ interface Runtime {
   sandbox: boolean;
   prewarm: boolean;
   genesys: ShowConfig["genesys"] | null;
+  /** Version 3: the kiosk calls the AVA by voice instead of chatting with it. */
+  voiceCall: GenesysVoiceSettings | null;
   makeBrain(): Brain;
   classifier: InputClassifier;
   tts: Tts;
@@ -92,9 +105,11 @@ interface Runtime {
 function buildRuntime(name: string, show: ShowConfig): Runtime {
   let picked: { renderer: Renderer; avatarId: string };
   let genesys: ShowConfig["genesys"] | null;
+  let voiceCall: GenesysVoiceSettings | null;
   try {
     picked = pickRenderer(env, show);
     genesys = pickGenesys(env, show);
+    voiceCall = pickGenesysVoice(env, show);
   } catch (err) {
     throw new StartError(`Profile "${name}" cannot start: ${(err as Error).message}`);
   }
@@ -117,6 +132,7 @@ function buildRuntime(name: string, show: ShowConfig): Runtime {
     sandbox: renderer === "liveavatar" && env.liveAvatarSandbox,
     prewarm: renderer === "liveavatar" && env.liveAvatarPrewarm,
     genesys,
+    voiceCall,
     makeBrain,
     classifier: new InputClassifier(client, env.classifierModel, show.about || `${show.company}: its company, products, demos and the event`),
     tts,
@@ -137,6 +153,21 @@ function buildRuntime(name: string, show: ShowConfig): Runtime {
 /** Says in Terminal what the profile runs on, and voices its fixed lines ahead of the first visitor. */
 function announce(rt: Runtime): void {
   const { show } = rt;
+  if (rt.voiceCall) {
+    const call = rt.voiceCall;
+    console.log(`BRAIN: Genesys AVA by VOICE CALL to ${call.phoneNumber || "(no number yet)"} in ${call.region || "(no region yet)"}; the AVA speaks in its own Genesys voice.`);
+    if (call.missing.length) console.warn(`CALL SETUP: still needed before a call can start: ${call.missing.join("; ")}.`);
+    else {
+      const who = voiceAuth.signedInAs(voiceClient(call));
+      console.log(
+        who
+          ? `CALL SETUP: signed in to Genesys as ${who}.`
+          : `CALL SETUP: sign the kiosk's Genesys user in at http://localhost:${env.port}/genesys-voice/login (on this computer, or from the admin page).`,
+      );
+    }
+    console.log("FACE: none, robot scene; the mouth and wave follow the call audio, and both sides' words type into the bubbles (Deepgram).");
+    return;
+  }
   console.log(
     rt.genesys
       ? `BRAIN: Genesys AVA via ${webMessagingUrl(rt.genesys.region, rt.genesys.deploymentId)}, Claude answers if it fails or takes over ${rt.genesys.replyTimeoutMs} ms.`
@@ -168,6 +199,17 @@ const startName = store.active(env.showName);
 if (startName !== env.showName) {
   console.log(`PROFILE: ${startName}, picked on the admin page (SHOW=${env.showName} in .env is used once shows/.active is deleted).`);
 }
+const voiceAuth = new GenesysVoiceAuth();
+function voiceClient(call: GenesysVoiceSettings): VoiceClient {
+  return {
+    region: call.region,
+    clientId: call.clientId,
+    clientSecret: env.genesysVoiceClientSecret ?? "",
+    redirectUri: env.genesysVoiceRedirectUri || `http://localhost:${env.port}/genesys-voice/callback`,
+  };
+}
+const liveStt = new DeepgramLiveStt(env.deepgramApiKey, env.deepgramSttModel, "en");
+
 let current = buildRuntime(startName, loadShow(showsDir, startName));
 announce(current);
 
@@ -191,7 +233,7 @@ app.get(["/api/version", "/api/health"], (_req, res) => {
 });
 
 app.get("/api/show", (_req, res) => {
-  const { show, genesys, renderer, avatarId, sandbox, prewarm, voiceName } = current;
+  const { show, genesys, voiceCall, renderer, avatarId, sandbox, prewarm, voiceName } = current;
   const screen = show.screen;
   res.json({
     profile: current.name,
@@ -201,7 +243,8 @@ app.get("/api/show", (_req, res) => {
     avatarName: show.avatarName,
     eventName: show.eventName,
     // With the AVA, the buttons are its own quick replies, sent once it greets.
-    suggestedQuestions: genesys ? [] : show.suggestedQuestions,
+    // On a voice call nothing can be tapped into the call, so there are no buttons.
+    suggestedQuestions: genesys || voiceCall ? [] : show.suggestedQuestions,
     screen: {
       ...screen,
       logo: screen.logo && !/^https?:\/\//.test(screen.logo) ? `/show-assets/${screen.logo}` : screen.logo,
@@ -210,7 +253,9 @@ app.get("/api/show", (_req, res) => {
     sandbox,
     prewarm,
     renderer,
-    voice: voiceName,
+    /** Version 3: the visit is a voice call to the Genesys AVA. */
+    call: voiceCall ? "genesys" : undefined,
+    voice: voiceCall ? "Genesys AVA's own voice (on the call)" : voiceName,
   });
 });
 
@@ -224,7 +269,27 @@ app.post("/api/kiosk-error", (req, res) => {
 app.post("/api/session", async (_req, res) => {
   try {
     // The image scene has no face to start: the browser plays the voice itself.
-    const { renderer, avatarId } = current;
+    const { renderer, avatarId, voiceCall } = current;
+    if (voiceCall) {
+      if (voiceCall.missing.length) {
+        console.error(`CALL ERROR: Version 3 can't place a call yet. Still needed: ${voiceCall.missing.join("; ")}.`);
+        res.status(409).json({ error: "The Genesys call is not set up yet.", detail: voiceCall.missing.join("; ") });
+        return;
+      }
+      const token = await voiceAuth.accessToken(voiceClient(voiceCall));
+      if (!token) {
+        const url = `http://localhost:${env.port}/genesys-voice/login`;
+        console.error(`CALL ERROR: no Genesys user is signed in for the call. Sign in at ${url} (on this computer, or via the admin page).`);
+        res.status(409).json({ error: "No Genesys user is signed in for the call.", detail: `Sign in at ${url}` });
+        return;
+      }
+      res.json({
+        renderer,
+        sessionToken: "",
+        call: { kind: "genesys", accessToken: token.token, region: voiceCall.region, phoneNumber: voiceCall.phoneNumber },
+      });
+      return;
+    }
     if (renderer === "image") {
       res.json({ renderer, sessionToken: "" });
       return;

@@ -325,8 +325,12 @@ export const ShowFile = z.object({
   language: z.string().default("en"),
   /** What the booth is about, for the safety classifier. Default: the company, its products, demos and the event. */
   about: z.string().optional(),
-  /** Who writes the answers: "claude" (default) or "genesys" (a Genesys AVA, with Claude as backup). */
-  brain: z.enum(["claude", "genesys"]).default("claude"),
+  /**
+   * Who writes the answers: "claude" (default), "genesys" (a Genesys AVA over Web Messaging,
+   * with Claude as backup) or "genesys-voice" (the kiosk places a voice call to a Genesys
+   * number and the AVA answers in its own voice; needs renderer "image", see genesysVoice).
+   */
+  brain: z.enum(["claude", "genesys", "genesys-voice"]).default("claude"),
   /** Genesys Web Messaging deployment that reaches the AVA; used when brain is "genesys". */
   genesys: z
     .object({
@@ -353,6 +357,17 @@ export const ShowFile = z.object({
       waitForScreening: false,
       warmUpText: "Hello",
     }),
+  /** The voice call into Genesys; used when brain is "genesys-voice". */
+  genesysVoice: z
+    .object({
+      /** Org region domain, e.g. "mypurecloud.com" or "usw2.pure.cloud". */
+      region: z.string().default(""),
+      /** The number to dial: one routed to an inbound call flow that hands the call to the AVA. */
+      phoneNumber: z.string().default(""),
+      /** OAuth client (Code Authorization grant) the kiosk's Genesys user signs in with. Its secret stays in .env. */
+      oauthClientId: z.string().default(""),
+    })
+    .default({ region: "", phoneNumber: "", oauthClientId: "" }),
   greeting: z.string(),
   suggestedQuestions: z.array(z.string()).default([]),
   keyterms: z.array(z.string()).default([]),
@@ -505,6 +520,13 @@ export interface Env {
   genesysRegion?: string;
   genesysDeploymentId?: string;
   genesysOrigin?: string;
+  /** GENESYS_VOICE_CLIENT_ID and GENESYS_VOICE_CLIENT_SECRET: the OAuth client for the voice call's sign-in. */
+  genesysVoiceClientId?: string;
+  genesysVoiceClientSecret?: string;
+  /** GENESYS_VOICE_NUMBER: an override for the show's genesysVoice.phoneNumber. */
+  genesysVoiceNumber?: string;
+  /** GENESYS_VOICE_REDIRECT_URI: where Genesys sends the browser back after sign-in. Default http://localhost:<PORT>/genesys-voice/callback. */
+  genesysVoiceRedirectUri?: string;
 }
 
 /** The only avatar LiveAvatar allows in sandbox mode ("Wayne"). */
@@ -554,6 +576,10 @@ export function readEnv(env: NodeJS.ProcessEnv = process.env): Env {
     genesysRegion: env.GENESYS_REGION || undefined,
     genesysDeploymentId: env.GENESYS_DEPLOYMENT_ID || undefined,
     genesysOrigin: env.GENESYS_ORIGIN || undefined,
+    genesysVoiceClientId: env.GENESYS_VOICE_CLIENT_ID || undefined,
+    genesysVoiceClientSecret: env.GENESYS_VOICE_CLIENT_SECRET || undefined,
+    genesysVoiceNumber: env.GENESYS_VOICE_NUMBER || undefined,
+    genesysVoiceRedirectUri: env.GENESYS_VOICE_REDIRECT_URI || undefined,
   };
 }
 
@@ -573,7 +599,8 @@ export function pickAvatarId(env: Env, show: Pick<ShowConfig, "avatarId">): stri
  * Environment variables win over show.json.
  */
 export function pickGenesys(env: Env, show: Pick<ShowConfig, "brain" | "genesys">): ShowConfig["genesys"] | null {
-  if ((env.brain ?? show.brain) !== "genesys") return null;
+  // A voice-call profile never falls back to chat, whatever AVA_BRAIN says.
+  if (show.brain === "genesys-voice" || (env.brain ?? show.brain) !== "genesys") return null;
   const settings = {
     ...show.genesys,
     region: env.genesysRegion || show.genesys.region,
@@ -586,6 +613,39 @@ export function pickGenesys(env: Env, show: Pick<ShowConfig, "brain" | "genesys"
     );
   }
   return settings;
+}
+
+export interface GenesysVoiceSettings {
+  region: string;
+  phoneNumber: string;
+  clientId: string;
+  /** What is still missing before a call can be placed; empty when ready. Missing pieces don't stop the profile loading. */
+  missing: string[];
+}
+
+/**
+ * The voice-call settings, or null when the show doesn't call Genesys by voice.
+ * Environment variables win over show.json. Throws only for settings that can never work.
+ */
+export function pickGenesysVoice(
+  env: Env,
+  show: Pick<ShowConfig, "brain" | "genesysVoice" | "renderer">,
+): GenesysVoiceSettings | null {
+  if (show.brain !== "genesys-voice") return null;
+  if ((env.renderer ?? show.renderer) !== "image") {
+    throw new Error('A "genesys-voice" profile needs "renderer": "image" (the robot scene); avatar faces can only lip-sync our own voice. Remove AVA_RENDERER from .env if it is set.');
+  }
+  const settings = {
+    region: show.genesysVoice.region,
+    phoneNumber: env.genesysVoiceNumber || show.genesysVoice.phoneNumber,
+    clientId: env.genesysVoiceClientId || show.genesysVoice.oauthClientId,
+  };
+  const missing: string[] = [];
+  if (!settings.region) missing.push('genesysVoice.region in show.json (e.g. "mypurecloud.com")');
+  if (!settings.phoneNumber) missing.push("genesysVoice.phoneNumber in show.json (or GENESYS_VOICE_NUMBER)");
+  if (!settings.clientId) missing.push("genesysVoice.oauthClientId in show.json (or GENESYS_VOICE_CLIENT_ID)");
+  if (!env.genesysVoiceClientSecret) missing.push("GENESYS_VOICE_CLIENT_SECRET in .env");
+  return { ...settings, missing };
 }
 
 export const RENDERERS = ["liveavatar", "anam", "image"] as const;

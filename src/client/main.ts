@@ -1,4 +1,4 @@
-import { createFace, unlockAudio, voiceLevel, type Face, type Renderer } from "./faces.ts";
+import { createFace, createMirrorFace, unlockAudio, voiceLevel, type Face, type Renderer } from "./faces.ts";
 import { botMouth, botRects, flipSpan, visibleSpan } from "./sceneMath.ts";
 
 type ServerMessage =
@@ -6,11 +6,17 @@ type ServerMessage =
   | { type: "interrupt" }
   | { type: "state"; state: "idle" | "listening" | "thinking" | "speaking" }
   | { type: "caption"; role: "visitor" | "avatar"; text: string }
-  | { type: "caption_partial"; role: "visitor"; text: string }
+  | { type: "caption_partial"; role: "visitor" | "avatar"; text: string }
   | { type: "suggestions"; items: string[] }
   | { type: "end_visit"; reason: string }
   /** An admin switched Ava's profile or edited it: fetch the screen settings again. */
-  | { type: "config"; profile: string };
+  | { type: "config"; profile: string }
+  /** Version 3: a visitor phoned in; show their call. It ends with end_visit. */
+  | { type: "call_started" }
+  /** Version 3: how loud the caller is, for their side of the wave. */
+  | { type: "caller_level"; level: number }
+  /** Today's usage limit is reached (hosted demo): show why and go back to the start screen. */
+  | { type: "limit"; text: string };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const video = $<HTMLVideoElement>("avatar");
@@ -166,7 +172,7 @@ function handle(message: ServerMessage): void {
       if (message.role === "visitor") transcript.visitor(message.text, true);
       break;
     case "caption_partial":
-      transcript.visitor(message.text, false);
+      if (message.role === "visitor") transcript.visitor(message.text, false);
       break;
     case "suggestions":
       setSuggestions(message.items);
@@ -177,6 +183,19 @@ function handle(message: ServerMessage): void {
       break;
     case "config":
       void refreshShow();
+      break;
+    case "call_started":
+      startCall();
+      break;
+    case "limit":
+      limitText = message.text;
+      attractStatus.textContent = message.text;
+      // A visit in progress ends with the end_visit that follows.
+      break;
+    case "caller_level":
+      // The caller's side of the wave moves while they talk, even before their words are recognized.
+      callerLevelUntil = performance.now() + 300;
+      micLevel = Math.max(micLevel * 0.5, message.level);
       break;
   }
 }
@@ -785,7 +804,7 @@ function smooth(level: number, target: number): number {
 function drawSceneWave(time: number, config: SceneWave): void {
   const state = document.body.dataset.state;
   const voice = Math.min(1, (voiceLevel() + previewLevel("ava", time)) * 5);
-  const mic = Math.min(1, (state === "listening" ? micLevel * 6 : 0) + previewLevel("caller", time) * 6);
+  const mic = Math.min(1, (callerTalking(state) ? micLevel * 6 : 0) + previewLevel("caller", time) * 6);
   sceneLevel = smooth(sceneLevel, Math.max(voice, mic));
   avaWaveLevel = smooth(avaWaveLevel, voice);
   callerWaveLevel = smooth(callerWaveLevel, mic);
@@ -1008,7 +1027,11 @@ function reportError(message: string): void {
 /** The longest a visitor waits after tapping Start before we say something went wrong. */
 const START_TIMEOUT_MS = 20000;
 
+/** Set when the server says today's limit is reached; the visit being started is dropped. */
+let limitText: string | null = null;
+
 async function startVisit(): Promise<void> {
+  limitText = null;
   // The image scene plays the voice in this page, which browsers only allow after a tap.
   if (document.body.classList.contains("scene-mode")) unlockAudio();
   startButton.disabled = true;
@@ -1032,13 +1055,21 @@ async function startVisit(): Promise<void> {
       }, START_TIMEOUT_MS),
     );
     session = await Promise.race([opening, timeout]);
+    if (limitText) {
+      // Refused while the face was loading: close it straight away (it bills while open).
+      const refused = session;
+      session = null;
+      void refused.stop().catch(() => {});
+      attractStatus.textContent = limitText;
+      return;
+    }
     attractStatus.textContent = "";
     document.body.classList.add("in-visit");
     send({ type: "start_visit", faceMs: Math.round(performance.now() - tappedAt) });
   } catch (err) {
     console.error("[kiosk] Start failed:", err);
     reportError(`Start failed: ${describe(err)}`);
-    attractStatus.textContent = "The avatar is taking a break. Please ask a booth teammate.";
+    attractStatus.textContent = limitText ?? "The avatar is taking a break. Please ask a booth teammate.";
     session = null;
     send({ type: "visit_cancelled" });
     // A session that turns up after we gave up is closed, not left running (and billing).
@@ -1046,6 +1077,25 @@ async function startVisit(): Promise<void> {
   } finally {
     startButton.disabled = false;
   }
+}
+
+/** Version 3: until when the caller's last loudness report counts (they talk into their phone, not this mic). */
+let callerLevelUntil = 0;
+
+/** True while the visitor's side of the wave should move: holding to talk, or talking on a phone call. */
+function callerTalking(state: string | undefined): boolean {
+  return state === "listening" || (Boolean(shown?.phone) && performance.now() < callerLevelUntil);
+}
+
+/** Version 3: a phone call came in; show it on the scene. The kiosk plays no sound. */
+function startCall(): void {
+  if (!shown?.phone) return;
+  void session?.stop().catch(() => {});
+  session = createMirrorFace();
+  transcript.clear();
+  attractStatus.textContent = "";
+  document.body.classList.add("in-visit");
+  statusLine.textContent = "";
 }
 
 async function endVisit(): Promise<void> {
@@ -1103,7 +1153,8 @@ async function openMic(): Promise<{ context: AudioContext; stop(): void }> {
 }
 
 async function pressTalk(): Promise<void> {
-  if (!session || talking) return;
+  // On a phone call the visitor talks into their phone, not the kiosk.
+  if (!session || talking || shown?.phone) return;
   mic ??= await openMic();
   await mic.context.resume();
   talking = true;
@@ -1172,6 +1223,8 @@ interface ShowInfo {
   sandbox: boolean;
   prewarm: boolean;
   renderer: Renderer;
+  /** Version 3: visits are phone calls to this number; null for walk-up profiles. */
+  phone?: { number: string } | null;
   voice: string;
 }
 
@@ -1217,6 +1270,8 @@ function applyShow(info: ShowInfo): void {
   attractSub.textContent = screen.startPrompt;
   attractSub.hidden = !screen.startPrompt;
   startButton.textContent = screen.startButton || "Start";
+  // Version 3: a visit starts when someone phones in, so there is nothing to tap.
+  document.body.classList.toggle("phone-mode", Boolean(info.phone));
   sandboxBadge.hidden = !info.sandbox;
   prewarm = Boolean(info.prewarm);
   setSuggestions(startSuggestions);

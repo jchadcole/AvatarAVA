@@ -47,7 +47,7 @@ interface Revision {
   changes: string[];
 }
 
-type Kind = "text" | "textarea" | "lines" | "color" | "number" | "select" | "voice";
+type Kind = "text" | "textarea" | "lines" | "color" | "number" | "select" | "onoff" | "voice";
 
 interface Field {
   path: string;
@@ -171,6 +171,22 @@ const TABS: { id: string; label: string; intro?: string; fields?: Field[] }[] = 
       { path: "genesys.region", label: "Genesys region", kind: "text" },
       { path: "genesys.deploymentId", label: "Genesys deployment ID", kind: "text" },
       { path: "genesys.origin", label: "Genesys origin", kind: "text" },
+      {
+        path: "genesys.claudeBackup",
+        label: "Claude answers if the AVA doesn't",
+        kind: "onoff",
+        help: "On: Claude steps in when the Genesys AVA fails, is slow or sends nothing. Off: Ava stays quiet for that turn, so callers only ever hear the AVA's own answers.",
+      },
+      {
+        path: "phone.enabled",
+        label: "Phone calls (Version 3)",
+        kind: "onoff",
+        help: "On: visitors phone Ava from their own mobile and the kiosk shows the call on the robot scene (needs Face: image). The kiosk has no Start or talk button.",
+      },
+      { path: "phone.phoneNumber", label: "Number visitors call", kind: "text", help: "Shown on the start screen wherever the text says {{phoneNumber}}." },
+      { path: "phone.greeting", label: "Phone greeting", kind: "textarea", help: "What Ava says when she answers with Claude as the brain (the Genesys AVA uses its own welcome)." },
+      { path: "phone.idleResetSeconds", label: "Hang up after silence (seconds)", kind: "number", min: 10, step: 1 },
+      { path: "phone.maxCallMinutes", label: "Longest call (minutes)", kind: "number", min: 1, step: 1 },
     ],
   },
   {
@@ -599,6 +615,9 @@ function fieldRow(field: Field): HTMLElement {
   } else if (field.kind === "select") {
     input = document.createElement("select");
     for (const option of field.options ?? []) input.append(new Option(option, option, false, option === value));
+  } else if (field.kind === "onoff") {
+    input = document.createElement("select");
+    input.append(new Option("Off", "off", false, value !== true), new Option("On", "on", false, value === true));
   } else {
     input = document.createElement("input");
     input.type = field.kind === "number" ? "number" : "text";
@@ -615,7 +634,9 @@ function fieldRow(field: Field): HTMLElement {
         ? raw.split("\n").map((line) => line.trim()).filter(Boolean)
         : field.kind === "number"
           ? Number(raw)
-          : raw;
+          : field.kind === "onoff"
+            ? raw === "on"
+            : raw;
     set(draft!.show, field.path, next);
     if (swatch) swatch.value = /^#[0-9a-f]{6}$/i.test(raw) ? raw : swatch.value;
     updateSaveBar();

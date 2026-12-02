@@ -343,6 +343,12 @@ export const ShowFile = z.object({
       waitForScreening: z.boolean().default(false),
       /** Sent when a visitor taps Start so the bot's welcome message is out of the way; "" turns it off. */
       warmUpText: z.string().default("Hello"),
+      /**
+       * true: Claude answers when the AVA fails, is slow or sends nothing. false: Ava stays
+       * quiet for that turn instead, so only the AVA's own words are ever spoken (Claude
+       * doesn't know the AVA's scenario and may contradict it).
+       */
+      claudeBackup: z.boolean().default(true),
     })
     .default({
       region: "",
@@ -352,7 +358,34 @@ export const ShowFile = z.object({
       quietMs: 800,
       waitForScreening: false,
       warmUpText: "Hello",
+      claudeBackup: true,
     }),
+  /**
+   * Version 3: visitors phone this profile's Ava from their own mobile. A Genesys Cloud
+   * number's call flow hands the call to this server (Call Audio Connector), and the
+   * kiosk shows the call on the robot scene with no sound of its own. Needs renderer "image".
+   */
+  phone: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** The number visitors dial, for the start screen ({{phoneNumber}} in screen text). */
+      phoneNumber: z.string().default(""),
+      /** Spoken first when the brain is Claude. The Genesys AVA greets callers itself. */
+      greeting: z.string().optional(),
+      /** Replaces kiosk lines that mention the screen or the booth, e.g. "tap one of the options". */
+      cannedLines: CannedLines.partial().default({}),
+      /** Silence (after Ava answers) before she says goodbye and hangs up. Default: the show's idleResetSeconds. */
+      idleResetSeconds: z.number().int().positive().optional(),
+      /** Longest call before Ava says goodbye and hangs up, to cap cost. */
+      maxCallMinutes: z.number().positive().default(10),
+      /** true: the caller can talk over Ava and she stops to listen. */
+      bargeIn: z.boolean().default(true),
+      /** Words the caller must say over Ava before she stops, so a cough doesn't cut her off. */
+      bargeInMinWords: z.number().int().positive().default(2),
+      /** Silence that ends the caller's sentence. Lower answers sooner but may cut slow talkers off. */
+      endpointingMs: z.number().int().min(10).max(5000).default(400),
+    })
+    .default({ enabled: false, phoneNumber: "", cannedLines: {}, maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400 }),
   greeting: z.string(),
   suggestedQuestions: z.array(z.string()).default([]),
   keyterms: z.array(z.string()).default([]),
@@ -402,7 +435,8 @@ export function buildShow(raw: unknown, persona: string, knowledgeFiles: Knowled
       .replaceAll("{{avatarName}}", show.avatarName)
       .replaceAll("{{company}}", show.company)
       .replaceAll("{{eventName}}", show.eventName)
-      .replaceAll("{{competitors}}", show.competitors.join(", ") || "none listed");
+      .replaceAll("{{competitors}}", show.competitors.join(", ") || "none listed")
+      .replaceAll("{{phoneNumber}}", show.phone.phoneNumber || "Ava's number");
   const screen = Object.fromEntries(
     Object.entries(show.screen).map(([key, value]) => [key, typeof value === "string" ? fill(value) : value]),
   ) as typeof show.screen;

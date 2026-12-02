@@ -44,8 +44,10 @@ export function unlockAudio(): void {
   void speaker.resume();
 }
 
-/** How loud the host's voice is right now (RMS, about 0 to 0.5), when the page plays it. */
+/** How loud the host's voice is right now (RMS, about 0 to 0.5), when the page plays it or mirrors a call. */
 export function voiceLevel(): number {
+  const mirrored = mirrorLevel();
+  if (mirrored > 0) return mirrored;
   if (!meter || !meterData) return 0;
   meter.getFloatTimeDomainData(meterData);
   let sum = 0;
@@ -111,6 +113,72 @@ class VoiceOnlyFace implements Face {
   onSpeakEnded(handler: () => void): void {
     this.speakEnded = handler;
   }
+}
+
+/** Loudness of mirrored call audio, 20 ms per step, timed on performance.now(). */
+let mirrorSteps: { at: number; level: number }[] = [];
+
+function mirrorLevel(): number {
+  const now = performance.now();
+  while (mirrorSteps.length && mirrorSteps[0].at + 20 < now) mirrorSteps.shift();
+  const step = mirrorSteps[0];
+  return step && step.at <= now ? step.level : 0;
+}
+
+/**
+ * Version 3: a phone call shown on the scene. The caller hears Ava on their
+ * phone, so the kiosk plays nothing; it only moves the robot's mouth and wave
+ * in time with her lines (as loud as each 20 ms of the audio would be).
+ */
+class MirrorFace implements Face {
+  private playsUntil = 0;
+  private speakEnded: (() => void) | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  async start(): Promise<void> {}
+
+  say(audio: string): void {
+    const bytes = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
+    const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+    if (!pcm.length) return;
+    const now = performance.now();
+    let at = Math.max(now, this.playsUntil);
+    const perStep = 480; // 20 ms at 24 kHz
+    for (let i = 0; i < pcm.length; i += perStep) {
+      let sum = 0;
+      const end = Math.min(pcm.length, i + perStep);
+      for (let j = i; j < end; j++) sum += (pcm[j] / 0x8000) ** 2;
+      mirrorSteps.push({ at, level: Math.sqrt(sum / (end - i)) });
+      at += ((end - i) / 24000) * 1000;
+    }
+    this.playsUntil = at;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.speakEnded?.(), at - now);
+  }
+
+  endTurn(): void {}
+
+  interrupt(): void {
+    mirrorSteps = [];
+    this.playsUntil = 0;
+    if (this.timer) clearTimeout(this.timer);
+    this.speakEnded?.();
+  }
+
+  async stop(): Promise<void> {
+    this.interrupt();
+  }
+
+  onDisconnected(): void {}
+
+  onSpeakEnded(handler: () => void): void {
+    this.speakEnded = handler;
+  }
+}
+
+/** Version 3: the face for a phone call shown on the scene (no sound in the kiosk). */
+export function createMirrorFace(): Face {
+  return new MirrorFace();
 }
 
 class LiveAvatarFace implements Face {

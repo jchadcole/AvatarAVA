@@ -442,7 +442,7 @@ describe("Conversation start", () => {
 });
 
 describe("pickGenesys", () => {
-  const base = { brain: "claude" as const, genesys: { region: "", deploymentId: "", origin: "", replyTimeoutMs: 7000, quietMs: 800, waitForScreening: false, warmUpText: "Hello" } };
+  const base = { brain: "claude" as const, genesys: { region: "", deploymentId: "", origin: "", replyTimeoutMs: 7000, quietMs: 800, waitForScreening: false, warmUpText: "Hello", claudeBackup: true } };
 
   it("is off unless the show or AVA_BRAIN turns it on", () => {
     expect(pickGenesys(readEnv({}), base)).toBeNull();

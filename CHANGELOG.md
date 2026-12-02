@@ -22,6 +22,8 @@ Versions follow [semantic versioning](https://semver.org/): while we are on 0.x,
 
 - Scene layers: a custom bot now sits like the robot. Only its top part shows (from about the middle up, the rest behind the desk), sized to the robot, and a mascot that faces left is mirrored to face the agent. The bot card has "Mirror it" and "Shows from the top" to change either.
 
+- Scene layers: any picture now fits the TV screen. On upload, a picture with plain edges (a logo on a solid banner) is shown whole and the rest of the screen is filled with its own background color; a photo fills the screen. The TV card has "Show all of it" / "Fill the screen", Size, Left/right and Up/down sliders that move the picture live on the preview, "Match the picture's background color", plain guidance on size and shape, and a downloadable 1600 × 800 template (`public/scene-layers/tv-template.png`, drawn by `scripts/scene-layers/tv_template.py`). A Mass. DOR banner is included as a sample.
+
 ## [0.1.0] - 2026-11-30
 
 First tagged release: everything merged to `main` from the pilot PRs.

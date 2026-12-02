@@ -107,6 +107,11 @@ const SceneTvLayer = z.object({
   fit: z.enum(["cover", "contain"]).default("cover"),
   /** Screen color around a "contain" image. */
   color: z.string().default("#0a1f4d"),
+  /** Size of the image on the screen: 1 as fitted, less leaves a border of the screen color, more zooms in. */
+  zoom: z.number().min(0.3).max(3).default(1),
+  /** Where the image sits on the screen, 0..100 across and down (50 = centered), when it doesn't fill it or is cropped. */
+  x: z.number().min(0).max(100).default(50),
+  y: z.number().min(0).max(100).default(50),
   /** Blur so the image sits in the background like the rest of the room: 0 is sharp, 1 matches the picture. */
   softness: z.number().min(0).max(3).default(1),
 });

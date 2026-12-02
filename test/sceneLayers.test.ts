@@ -140,3 +140,15 @@ describe("custom bot placement", () => {
     expect(back.top).toBeCloseTo(30);
   });
 });
+
+describe("TV picture fit", () => {
+  it("defaults to the picture centered at full size", () => {
+    const { tv } = loadScreen(tempShow(), "t").scene.layers;
+    expect([tv.fit, tv.zoom, tv.x, tv.y]).toEqual(["cover", 1, 50, 50]);
+  });
+
+  it("ships the Mass. DOR sample and the TV template", () => {
+    expect(fs.existsSync(path.join(publicDir, "scene-layers", "examples", "tv-mass-dor.jpg"))).toBe(true);
+    expect(fs.existsSync(path.join(publicDir, "scene-layers", "tv-template.png"))).toBe(true);
+  });
+});

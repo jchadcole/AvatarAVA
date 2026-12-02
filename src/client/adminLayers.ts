@@ -5,7 +5,7 @@
  * the draft show.json like every other tab, so Save puts it live on the kiosks
  * and the change log can roll it back.
  */
-import { guessFacing, hasTransparency, removeBackground } from "./cutout.ts";
+import { edgeColor, guessFacing, hasTransparency, removeBackground } from "./cutout.ts";
 import { botMouth, botRects, flipSpan, mouthInPicture, visibleSpan, type Box } from "./sceneMath.ts";
 
 type Json = Record<string, unknown>;
@@ -19,7 +19,7 @@ interface PreviewScene {
   titleSize: number;
   mouth: Box & { enabled: boolean };
   layers: {
-    tv: { image: string; box: Box; mask: string; fit: string; color: string; softness: number };
+    tv: { image: string; box: Box; mask: string; fit: string; color: string; softness: number; zoom: number; x: number; y: number };
     headsetLogo: { image: string; box: Box; backing: string; size: number };
     bot: { image: string; box: Box; plate: string; foreground: string; flip: boolean; show: number; mouth: Box & { enabled: boolean } };
   };
@@ -54,6 +54,10 @@ interface LayerInfo {
   tips: string[];
   example: string;
   exampleName: string;
+  /** A picture to download and draw on, for the right size and shape. */
+  template?: { label: string; href: string };
+  /** More ready-made pictures to try, with their own button. */
+  samples?: { name: string; image: string }[];
   /** Layers that need a see-through background, and how to clean one up. */
   cutout?: { maxSize: number; everywhere: boolean };
 }
@@ -64,13 +68,16 @@ const LAYERS: LayerInfo[] = [
     title: "TV screen",
     what: "The picture on the TV behind the agents, e.g. the agency's own screen or seal. People in front of the TV stay in front.",
     tips: [
-      "Landscape, about 2:1 (e.g. 1600 × 800 px). Other shapes are cropped (cover) or bordered with the screen color (contain).",
+      "Any picture works: it is fitted onto the TV for you. A picture with plain edges (a logo on a solid color) is shown whole, and the rest of the screen is filled with that color; a photo fills the screen.",
+      "Best shape: 2:1 landscape, 1600 × 800 px. Download the template below to make one.",
+      "Keep logos and words inside the middle of the screen (the template's dashed line): heads in front of the TV can cover its lower corners.",
+      "The TV is in the background and slightly blurred, so use big, bold shapes and few words. Small print won't be readable.",
       "JPG, PNG or WebP, under 2 MB. No transparency needed.",
-      "A bold logo or seal on a solid color reads best: the TV is in the background and slightly blurred.",
-      "For a logo on white, pick contain and set the screen color to match its background.",
     ],
     example: "/scene-layers/examples/tv-agency.jpg",
     exampleName: "example agency screen",
+    samples: [{ name: "Mass. DOR banner", image: "/scene-layers/examples/tv-mass-dor.jpg" }],
+    template: { label: "Download the TV template (1600 × 800 PNG)", href: "/scene-layers/tv-template.png" },
   },
   {
     id: "headsetLogo",
@@ -183,8 +190,7 @@ export function layersPane(host: LayersHost): HTMLElement {
         box.style.setProperty("-webkit-mask-image", `url("${tv.mask}")`);
       }
       const pic = img(tv.image, "", null);
-      pic.style.objectFit = tv.fit;
-      pic.style.filter = `blur(calc(${tv.softness} * 0.1cqw))`;
+      styleTv(pic, tv);
       box.append(pic);
       parts.push(box);
     }
@@ -352,6 +358,141 @@ export function layersPane(host: LayersHost): HTMLElement {
     return facing === "left" ? " It faced left, so it was turned around to face the agent like the robot. Untick “Mirror it” to undo." : "";
   }
 
+  /** The TV screen's shape (width / height), from its box on the scene. */
+  function tvAspect(): number {
+    const { box } = preview!.scene.layers.tv;
+    return (box.width * preview!.scene.aspectRatio) / box.height;
+  }
+
+  /**
+   * Fits a new TV picture onto the screen: a picture with plain edges (a logo on
+   * a banner) is shown whole on its own background color, anything else fills
+   * the screen. Returns what was done, for the card's note.
+   */
+  async function fitTv(source: Blob | string): Promise<string> {
+    const { aspect, color } = await edgeColor(source).catch(() => ({ aspect: 0, color: null }));
+    const screen = tvAspect();
+    const sameShape = aspect > 0 && Math.abs(aspect / screen - 1) < 0.08;
+    const fit = color && !sameShape ? "contain" : "cover";
+    host.set(`${BASE}.tv`, {
+      ...(currentOwn("tv") as Json),
+      image: get(host.show(), `${BASE}.tv.image`) as Json,
+      fit,
+      zoom: fit === "contain" ? 0.92 : 1,
+      x: 50,
+      y: 50,
+      ...(color ? { color } : {}),
+    });
+    const shape = (r: number) => (r >= 1 ? `${(Math.round(r * 10) / 10).toString()}:1` : `1:${(Math.round(10 / r) / 10).toString()}`);
+    if (!aspect) return "Added. Check it on the preview, then Save.";
+    if (sameShape) return `This picture is the TV's shape (${shape(screen)}), so it fills the screen. Save to put it on the kiosks.`;
+    if (fit === "contain") {
+      return `This picture is ${shape(aspect)} and the TV is about ${shape(screen)}, so it is shown whole, with the rest of the screen filled in its own background color. Use the sliders to resize or move it, or pick Fill the screen to crop instead.`;
+    }
+    return `This picture is ${shape(aspect)} and the TV is about ${shape(screen)}, so it fills the screen and its edges are cropped. Use Left/right and Up/down to choose which part shows, or Show all of it.`;
+  }
+
+  /** Sets the preview's TV picture as the kiosk draws it. */
+  function styleTv(pic: HTMLImageElement, tv: PreviewScene["layers"]["tv"]): void {
+    Object.assign(pic.style, {
+      objectFit: tv.fit,
+      objectPosition: `${tv.x}% ${tv.y}%`,
+      transformOrigin: `${tv.x}% ${tv.y}%`,
+      transform: `scale(${1.02 * tv.zoom})`,
+      filter: `blur(calc(${tv.softness} * 0.1cqw))`,
+    });
+  }
+
+  /** Fit choice, size and position for the TV picture, shown live on the preview while dragging. */
+  function tvControls(): HTMLElement[] {
+    const tv = preview!.scene.layers.tv;
+    const fitRow = document.createElement("div");
+    fitRow.className = "layer-choice";
+    const choices: [string, string][] = [
+      ["contain", "Show all of it"],
+      ["cover", "Fill the screen"],
+    ];
+    for (const [value, label] of choices) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.className = tv.fit === value ? "chosen" : "";
+      b.setAttribute("aria-pressed", String(tv.fit === value));
+      b.addEventListener("click", () => {
+        host.set(`${BASE}.tv.fit`, value);
+        host.set(`${BASE}.tv.zoom`, value === "contain" ? 0.92 : 1);
+        host.changed();
+        void refresh();
+      });
+      fitRow.append(b);
+    }
+    const help = document.createElement("p");
+    help.className = "help";
+    help.textContent =
+      "Show all of it puts the whole picture on the screen color (set below). Fill the screen covers the TV and crops what doesn't fit; slide Left/right or Up/down to pick the part that shows.";
+
+    const wrap = document.createElement("div");
+    wrap.className = "layer-sliders";
+    const live = () => {
+      const pic = frame.querySelector<HTMLImageElement>(".lp-tv img");
+      if (pic) styleTv(pic, tv);
+    };
+    const slider = (label: string, key: "zoom" | "x" | "y", min: number, max: number, step: number, show: (v: number) => string) => {
+      const row = document.createElement("label");
+      row.className = "layer-slider";
+      const name = document.createElement("span");
+      name.textContent = label;
+      const input = document.createElement("input");
+      input.type = "range";
+      Object.assign(input, { min: String(min), max: String(max), step: String(step), value: String(tv[key]) });
+      const out = document.createElement("output");
+      out.textContent = show(tv[key]);
+      input.addEventListener("input", () => {
+        tv[key] = Number(input.value);
+        out.textContent = show(tv[key]);
+        live();
+      });
+      input.addEventListener("change", () => {
+        host.set(`${BASE}.tv.${key}`, tv[key]);
+        host.changed();
+      });
+      row.append(name, input, out);
+      return row;
+    };
+    const center = document.createElement("button");
+    center.className = "link";
+    center.textContent = "Center it at full size";
+    center.addEventListener("click", () => {
+      Object.assign(tv, { zoom: tv.fit === "contain" ? 0.92 : 1, x: 50, y: 50 });
+      host.set(`${BASE}.tv.zoom`, tv.zoom);
+      host.set(`${BASE}.tv.x`, 50);
+      host.set(`${BASE}.tv.y`, 50);
+      host.changed();
+      void refresh();
+    });
+    wrap.append(
+      slider("Size", "zoom", 0.4, 2, 0.02, (v) => `${Math.round(v * 100)}%`),
+      slider("Left / right", "x", 0, 100, 1, (v) => `${Math.round(v)}`),
+      slider("Up / down", "y", 0, 100, 1, (v) => `${Math.round(v)}`),
+      center,
+    );
+
+    const match = document.createElement("button");
+    match.className = "link";
+    match.textContent = "Match the picture's background color";
+    match.addEventListener("click", async () => {
+      const { color } = await edgeColor(tv.image).catch(() => ({ color: null }));
+      notes.tv = color
+        ? { text: `Screen color set to the picture's background (${color}).`, tone: "ok" }
+        : { text: "The picture's edges aren't one plain color, so pick the screen color yourself.", tone: "warn" };
+      if (color) {
+        host.set(`${BASE}.tv.color`, color);
+        host.changed();
+      }
+      void refresh();
+    });
+    return [fitRow, help, wrap, match];
+  }
+
   function currentOwn(path: string): unknown {
     return get(host.show(), `${BASE}.${path}`) ?? {};
   }
@@ -421,6 +562,7 @@ export function layersPane(host: LayersHost): HTMLElement {
         const saved = await host.upload(toSend);
         host.set(`${BASE}.${layer.id}.image`, saved);
         if (layer.id === "bot") message += await turnToFace(toSend);
+        if (layer.id === "tv") message = await fitTv(toSend);
         selected = layer.id;
         host.changed();
         notes[layer.id] = { text: message, tone };
@@ -439,6 +581,7 @@ export function layersPane(host: LayersHost): HTMLElement {
       host.set(`${BASE}.${layer.id}.image`, layer.example);
       selected = layer.id;
       delete notes[layer.id];
+      if (layer.id === "tv") await fitTv(layer.example);
       if (layer.id === "bot") {
         const turned = await turnToFace(layer.example);
         if (turned) notes[layer.id] = { text: turned.trim(), tone: "ok" };
@@ -456,7 +599,21 @@ export function layersPane(host: LayersHost): HTMLElement {
       host.changed();
       void refresh();
     });
-    actions.append(upload, file, example, reset);
+    actions.append(upload, file, example);
+    for (const sample of layer.samples ?? []) {
+      const button = document.createElement("button");
+      button.className = "link";
+      button.textContent = `Try the ${sample.name}`;
+      button.addEventListener("click", async () => {
+        host.set(`${BASE}.${layer.id}.image`, sample.image);
+        selected = layer.id;
+        notes[layer.id] = { text: layer.id === "tv" ? await fitTv(sample.image) : "", tone: "ok" };
+        host.changed();
+        void refresh();
+      });
+      actions.append(button);
+    }
+    actions.append(reset);
     const note = document.createElement("p");
     note.className = "layer-note";
     note.setAttribute("role", "status");
@@ -474,6 +631,14 @@ export function layersPane(host: LayersHost): HTMLElement {
       list.append(li);
     }
     tips.append(summary, list);
+    if (layer.template) {
+      const link = document.createElement("a");
+      link.href = layer.template.href;
+      link.download = layer.template.href.split("/").pop()!;
+      link.textContent = layer.template.label;
+      link.className = "layer-template";
+      tips.append(link);
+    }
     tips.open = !data.image;
 
     card.append(h, what, tips, state, actions);
@@ -553,9 +718,9 @@ export function layersPane(host: LayersHost): HTMLElement {
     const data = preview!.scene.layers;
     if (id === "tv") {
       return [
-        select("Fit", ["cover", "contain"], data.tv.fit, `${BASE}.tv.fit`, "cover fills the screen and trims the edges; contain shows the whole picture on the screen color."),
+        ...tvControls(),
+        color("Screen color", data.tv.color, `${BASE}.tv.color`, "Fills the screen around the picture when it is shown whole."),
         range("Softness", data.tv.softness, 0, 3, 0.1, `${BASE}.tv.softness`, "0 is sharp. 1 matches the rest of the room, which is out of focus."),
-        color("Screen color", data.tv.color, `${BASE}.tv.color`),
       ];
     }
     if (id === "headsetLogo") {
@@ -661,19 +826,6 @@ export function layersPane(host: LayersHost): HTMLElement {
       slider("Up / down", "y", -30, 15, 0.5, ""),
       reset,
     );
-    return wrap;
-  }
-
-  function select(label: string, options: string[], value: string, path: string, help: string): HTMLElement {
-    const wrap = labelled(label, help);
-    const input = document.createElement("select");
-    for (const option of options) input.append(new Option(option, option, false, option === value));
-    input.addEventListener("change", () => {
-      host.set(path, input.value);
-      host.changed();
-      void refresh();
-    });
-    wrap.insertBefore(input, wrap.lastChild);
     return wrap;
   }
 

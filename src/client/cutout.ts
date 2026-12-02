@@ -211,3 +211,35 @@ function draw(img: ImageBitmap, w: number, h: number) {
   ctx.drawImage(img, 0, 0, w, h);
   return { ctx, data: ctx.getImageData(0, 0, w, h) };
 }
+
+/**
+ * A picture's shape (width / height) and, when its edges are one plain color (a
+ * logo on a solid banner), that color as "#rrggbb", so the TV can fill the rest
+ * of its screen with it.
+ */
+export async function edgeColor(source: Blob | string): Promise<{ aspect: number; color: string | null }> {
+  const img = await loadBitmap(source);
+  const aspect = img.width / img.height;
+  const scale = Math.min(1, 240 / Math.max(img.width, img.height));
+  const w = Math.max(2, Math.round(img.width * scale));
+  const h = Math.max(2, Math.round(img.height * scale));
+  const px = draw(img, w, h).data.data;
+  const edge: number[] = [];
+  for (let x = 0; x < w; x++) edge.push(x, (h - 1) * w + x);
+  for (let y = 1; y < h - 1; y++) edge.push(y * w, y * w + w - 1);
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (const p of edge) {
+    if (px[p * 4 + 3] < 128) continue;
+    sum[0] += px[p * 4], sum[1] += px[p * 4 + 1], sum[2] += px[p * 4 + 2];
+    n++;
+  }
+  if (n < edge.length * 0.5) return { aspect, color: null };
+  const mean = sum.map((v) => v / n);
+  // Plain when nearly all of the edge is close to its average color.
+  let close = 0;
+  for (const p of edge) if (px[p * 4 + 3] >= 128 && dist(px, p * 4, mean) < 30) close++;
+  if (close / n < 0.85) return { aspect, color: null };
+  const hex = mean.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+  return { aspect, color: `#${hex}` };
+}

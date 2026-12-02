@@ -689,3 +689,20 @@ body.scene-mode #suggestions button {
 #scene-mouth[hidden] {
   display: none;
 }
+
+/* Version 3: visitors phone in, so there is nothing to tap and no mic bar ("Hold to talk", "Listening…");
+   the scene's own waves show who is talking, and the start screen shows the number. */
+body.phone-mode #start,
+body.phone-mode #controls,
+body.phone-mode #suggestions {
+  display: none;
+}
+
+body.scene-mode.phone-mode #attract-sub {
+  display: block;
+  margin: 0;
+  font-size: 1.9cqw;
+  font-weight: 600;
+  text-align: center;
+  color: #fff;
+}

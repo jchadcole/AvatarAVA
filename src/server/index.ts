@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -21,6 +22,11 @@ import { createLiteSessionToken } from "./liveavatar.ts";
 import { SourceMatcher } from "./sources.ts";
 import { TranscriptLog } from "./transcriptLog.ts";
 import { readBuildInfo, versionLabel } from "./version.ts";
+import { apiKeyMatches, AudioConnectorSession } from "./phone/audioConnector.ts";
+import { mulawToLinear } from "./phone/audio.ts";
+import { PhoneCall } from "./phone/call.ts";
+import { DeepgramCallStt } from "./phone/listener.ts";
+import { phoneShow, type PhoneSettings } from "./phone/phoneShow.ts";
 import { DeepgramStt, DeepgramTts, ElevenLabsTts, elevenLabsPlanCheck, FallbackTts, type Stt, type Tts } from "./voice.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -75,6 +81,8 @@ interface Runtime {
   sandbox: boolean;
   prewarm: boolean;
   genesys: ShowConfig["genesys"] | null;
+  /** Version 3: visitors phone in and the kiosk shows the call. Null for walk-up profiles. */
+  phone: { show: ShowConfig; settings: PhoneSettings; stt: DeepgramCallStt } | null;
   makeBrain(): Brain;
   classifier: InputClassifier;
   tts: Tts;
@@ -99,11 +107,22 @@ function buildRuntime(name: string, show: ShowConfig): Runtime {
     throw new StartError(`Profile "${name}" cannot start: ${(err as Error).message}`);
   }
   const { renderer, avatarId } = picked;
+  if (show.phone.enabled && renderer !== "image") {
+    throw new StartError(
+      `Profile "${name}" cannot start: phone calls ("phone": {"enabled": true}) need "renderer": "image", because the kiosk shows the call on the robot scene. Remove AVA_RENDERER from .env if it is set.`,
+    );
+  }
   const claude = new ClaudeBrain(client, env.claudeModel, env.claudeEffort, show);
+  /** With genesys.claudeBackup off, a turn the AVA doesn't answer gets no reply at all. */
+  const noReply: Brain = { async *reply() {} };
   /** Claude is shared by every kiosk; a Genesys AVA keeps one chat per kiosk, so each kiosk gets its own. */
   const makeBrain = (): Brain =>
     genesys
-      ? new FallbackBrain(new GenesysBrain({ ...genesys, origin: genesys.origin || undefined }), claude, "Claude")
+      ? new FallbackBrain(
+          new GenesysBrain({ ...genesys, origin: genesys.origin || undefined }),
+          show.genesys.claudeBackup ? claude : noReply,
+          show.genesys.claudeBackup ? "Claude" : "no one (Claude backup is off)",
+        )
       : claude;
   const deepgramVoice = env.deepgramTtsModel || show.voice;
   const elevenLabsVoice = env.elevenLabsVoiceId || show.elevenLabsVoiceId;
@@ -117,6 +136,12 @@ function buildRuntime(name: string, show: ShowConfig): Runtime {
     sandbox: renderer === "liveavatar" && env.liveAvatarSandbox,
     prewarm: renderer === "liveavatar" && env.liveAvatarPrewarm,
     genesys,
+    phone: show.phone.enabled
+      ? (() => {
+          const { show: callShow, phone: settings } = phoneShow(show);
+          return { show: callShow, settings, stt: new DeepgramCallStt(env.deepgramApiKey!, env.deepgramSttModel, show.language, settings.endpointingMs) };
+        })()
+      : null,
     makeBrain,
     classifier: new InputClassifier(client, env.classifierModel, show.about || `${show.company}: its company, products, demos and the event`),
     tts,
@@ -139,7 +164,7 @@ function announce(rt: Runtime): void {
   const { show } = rt;
   console.log(
     rt.genesys
-      ? `BRAIN: Genesys AVA via ${webMessagingUrl(rt.genesys.region, rt.genesys.deploymentId)}, Claude answers if it fails or takes over ${rt.genesys.replyTimeoutMs} ms.`
+      ? `BRAIN: Genesys AVA via ${webMessagingUrl(rt.genesys.region, rt.genesys.deploymentId)}, ${rt.genesys.claudeBackup ? "Claude answers" : "Ava stays quiet (Claude backup off)"} if it fails or takes over ${rt.genesys.replyTimeoutMs} ms.`
       : `BRAIN: Claude ${env.claudeModel}, not the Genesys AVA. shows/${rt.name}/show.json has "brain": "${show.brain}"${env.brain ? ` and .env has AVA_BRAIN=${env.brain}` : ""}; set it to "genesys" to use the AVA.`,
   );
   const face =
@@ -149,6 +174,14 @@ function announce(rt: Runtime): void {
         ? `FACE: Anam (audio passthrough), avatar ${rt.avatarId}`
         : `FACE: LiveAvatar ${env.liveAvatarSandbox ? "SANDBOX (free, ~1 minute sessions)" : "LIVE"} mode, avatar ${rt.avatarId}${rt.prewarm ? ", kept warm between visits" : ""}`;
   console.log(`${face}, voice ${rt.voiceName}, model ${env.claudeModel}`);
+  if (rt.phone) {
+    console.log(
+      `PHONE: Version 3 takes calls${rt.phone.settings.phoneNumber ? ` on ${rt.phone.settings.phoneNumber}` : ""}; the kiosk shows each call (no Start button, no sound). ` +
+        (phoneKey || phoneAllowNoKey
+          ? `Audio Connector endpoint: ws://localhost:${phonePort}/audio-connector (Genesys reaches it through ngrok on port ${phonePort}; only calls use that port).`
+          : "AUDIO_CONNECTOR_API_KEY is not set in .env, so calls are refused. See docs/PHONE.md."),
+    );
+  }
   void warmLines(show, rt.tts, rt.lineAudio).then(async () => {
     // Voice check: the greeting was just voiced, so say plainly which voice did it.
     const greeting = await rt.lineAudio.get(show.greeting)?.catch(() => undefined);
@@ -163,6 +196,17 @@ function announce(rt: Runtime): void {
     }
   });
 }
+
+/** Version 3: the key Genesys's Audio Connector must send, and who may call. */
+const phoneKey = process.env.AUDIO_CONNECTOR_API_KEY || "";
+/** Calls come in on their own port, so ngrok exposes only the phone line, never the kiosk or admin page. */
+const phonePort = Number(process.env.PHONE_PORT ?? env.port + 1);
+const phoneAllowNoKey = (process.env.PHONE_ALLOW_NO_KEY ?? "").toLowerCase() === "true";
+/** Optional: only these caller numbers reach Ava (digits only, compared on the last 10). */
+const allowedCallers = (process.env.PHONE_ALLOWED_CALLERS ?? "")
+  .split(",")
+  .map((n) => n.replace(/\D/g, "").slice(-10))
+  .filter(Boolean);
 
 const startName = store.active(env.showName);
 if (startName !== env.showName) {
@@ -191,7 +235,7 @@ app.get(["/api/version", "/api/health"], (_req, res) => {
 });
 
 app.get("/api/show", (_req, res) => {
-  const { show, genesys, renderer, avatarId, sandbox, prewarm, voiceName } = current;
+  const { show, genesys, phone, renderer, avatarId, sandbox, prewarm, voiceName } = current;
   const screen = show.screen;
   res.json({
     profile: current.name,
@@ -201,7 +245,7 @@ app.get("/api/show", (_req, res) => {
     avatarName: show.avatarName,
     eventName: show.eventName,
     // With the AVA, the buttons are its own quick replies, sent once it greets.
-    suggestedQuestions: genesys ? [] : show.suggestedQuestions,
+    suggestedQuestions: genesys || phone ? [] : show.suggestedQuestions,
     screen: {
       ...screen,
       logo: screen.logo && !/^https?:\/\//.test(screen.logo) ? `/show-assets/${screen.logo}` : screen.logo,
@@ -210,6 +254,8 @@ app.get("/api/show", (_req, res) => {
     sandbox,
     prewarm,
     renderer,
+    /** Version 3: visits are phone calls, shown on the scene; the kiosk has no Start or talk button. */
+    phone: phone ? { number: phone.settings.phoneNumber } : null,
     voice: voiceName,
   });
 });
@@ -375,11 +421,13 @@ wss.on("connection", (socket) => {
         if (typeof message.text === "string") void conversation.handleVisitor(message.text);
         break;
       case "staff_reset":
-        conversation.endVisit("staff");
+        if (shownCall && shownCall.kiosks.has(kiosk)) shownCall.end();
+        else conversation.endVisit("staff");
         break;
     }
   });
   socket.on("close", () => {
+    shownCall?.kiosks.delete(kiosk);
     kiosks.delete(kiosk);
     kiosk.conversation.dispose();
   });
@@ -435,6 +483,176 @@ function envOverrides(): string[] {
   return overrides;
 }
 
+// ---- Version 3: phone calls through Genesys's Audio Connector ----------------
+
+const calls = new WebSocketServer({ noServer: true, maxPayload: 65536 });
+let activeCalls = 0;
+/** The call on the kiosk screens now; a call that comes in while one is shown is answered but not shown. */
+let shownCall: { kiosks: Set<Kiosk>; end(): void } | null = null;
+
+/** Last four digits of the caller's number, enough to tell calls apart in the logs. */
+const maskCaller = (ani?: string) => (ani ? `…${ani.replace(/\D/g, "").slice(-4)}` : "unknown");
+
+function acceptCall(req: http.IncomingMessage, socket: import("node:stream").Duplex, head: Buffer): void {
+  if (!phoneKey && !phoneAllowNoKey) {
+    console.warn("PHONE: refused a call: AUDIO_CONNECTOR_API_KEY is not set in .env.");
+    socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  if (phoneKey && !apiKeyMatches(req.headers["x-api-key"], phoneKey)) {
+    console.warn(`PHONE: refused a connection with a missing or wrong X-API-KEY from ${req.socket.remoteAddress}.`);
+    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  calls.handleUpgrade(req, socket, head, (ws) => calls.emit("connection", ws, req));
+}
+
+calls.on("connection", (ws, req) => {
+  const sessionHeader = req.headers["audiohook-session-id"];
+  const sessionId = (Array.isArray(sessionHeader) ? sessionHeader[0] : sessionHeader) ?? randomUUID();
+  new AudioConnectorSession(ws, sessionId, (params, line) => {
+    const rt = current;
+    const caller = maskCaller(params.participant?.ani);
+    if (!rt.phone) {
+      console.warn(`PHONE: call from ${caller} hung up: the live profile "${rt.name}" does not take phone calls (make Version 3 live on the admin page).`);
+      return null;
+    }
+    const digits = (params.participant?.ani ?? "").replace(/\D/g, "").slice(-10);
+    if (allowedCallers.length && !allowedCallers.includes(digits)) {
+      console.warn(`PHONE: call from ${caller} is not in PHONE_ALLOWED_CALLERS; hanging up.`);
+      return null;
+    }
+    const label = `call from ${caller}`;
+    const startedAt = Date.now();
+    activeCalls++;
+
+    // The first call takes the kiosk screens that show this profile; they stay with it until it ends.
+    const screens = new Set<Kiosk>();
+    const show = (message: object) => {
+      for (const kiosk of screens) if (kiosk.socket.readyState === kiosk.socket.OPEN) kiosk.socket.send(JSON.stringify(message));
+    };
+    let lastLevelAt = 0;
+    let level = 0;
+    let call: PhoneCall | null = null;
+    const display = shownCall
+      ? null
+      : {
+          kiosks: screens,
+          end: () => {
+            console.log(`PHONE: staff reset the kiosk during the ${label}; Ava says goodbye and hangs up.`);
+            conversation?.endVisit("staff");
+          },
+        };
+    if (display) {
+      shownCall = display;
+      for (const kiosk of kiosks) {
+        if (kiosk.runtime !== rt && !kiosk.inVisit) catchUp(kiosk);
+        if (kiosk.runtime === rt) {
+          kiosk.inVisit = true;
+          screens.add(kiosk);
+        }
+      }
+      show({ type: "call_started" });
+    }
+    console.log(
+      `PHONE: ${label} connected (${activeCalls} on the line now)${display ? `, shown on ${screens.size} kiosk screen${screens.size === 1 ? "" : "s"}` : ", not shown: another call is on the screen"}.`,
+    );
+
+    let conversation: Conversation | null = null;
+    call = new PhoneCall({
+      makeConversation: (send) => {
+        conversation = new Conversation({
+          show: rt.phone!.show,
+          brain: rt.makeBrain(),
+          classifier: rt.classifier,
+          tts: rt.tts,
+          log,
+          send: (message) => {
+            send(message);
+            // The kiosk animates and types Ava's lines without playing them: the caller hears her on the phone.
+            if (message.type !== "end_visit" && message.type !== "suggestions") show(message);
+          },
+          kioskId: `phone ${caller}`,
+          lineAudio: rt.lineAudio,
+          insight: (insight) => insights.publish(insight),
+          sources: rt.sources,
+        });
+        // Open the AVA's chat and voice its welcome straight away: there's no face to wait for.
+        conversation.prepareVisit();
+        return conversation;
+      },
+      stt: rt.phone.stt,
+      keyterms: rt.show.keyterms,
+      line,
+      settings: rt.phone.settings,
+      voiceLine: (text) => {
+        let audio = rt.lineAudio.get(text);
+        if (!audio) {
+          audio = rt.tts.synthesize(text);
+          audio.catch(() => rt.lineAudio.delete(text));
+          rt.lineAudio.set(text, audio);
+        }
+        return audio;
+      },
+      goodbye: rt.phone.show.cannedLines.goodbye,
+      label,
+      onCallerSpeech: (text, isFinal) => {
+        if (!isFinal) show({ type: "state", state: "listening" });
+        show({ type: "caption_partial", role: "visitor", text });
+      },
+    });
+    return {
+      start: () => call!.start(),
+      audio: (mulaw) => {
+        call!.audio(mulaw);
+        if (!display) return;
+        // How loud the caller is, for the caller's side of the sound wave (about 12 updates a second).
+        let sum = 0;
+        for (const byte of mulaw) {
+          const sample = mulawToLinear(byte) / 32768;
+          sum += sample * sample;
+        }
+        level = Math.max(level * 0.5, Math.sqrt(sum / Math.max(1, mulaw.length)));
+        const now = Date.now();
+        if (now - lastLevelAt >= 80) {
+          lastLevelAt = now;
+          show({ type: "caller_level", level: Math.round(level * 1000) / 1000 });
+          level = 0;
+        }
+      },
+      close: () => {
+        call!.close();
+        activeCalls--;
+        console.log(`PHONE: ${label} ended after ${Math.round((Date.now() - startedAt) / 1000)} s.`);
+        if (!display) return;
+        show({ type: "end_visit", reason: "idle" });
+        if (shownCall === display) shownCall = null;
+        for (const kiosk of screens) {
+          kiosk.inVisit = false;
+          catchUp(kiosk);
+        }
+        screens.clear();
+      },
+    };
+  });
+});
+
+// The phone port serves nothing but the Audio Connector WebSocket.
+const phoneServer = http.createServer((_req, res) => {
+  res.statusCode = 404;
+  res.end();
+});
+phoneServer.on("upgrade", (req, socket, head) => {
+  const route = new URL(req.url ?? "/", "http://phone").pathname;
+  // Genesys appends the Connector ID set in the call flow, so accept anything under /audio-connector.
+  if (route === "/audio-connector" || route.startsWith("/audio-connector/")) acceptCall(req, socket, head);
+  else socket.destroy();
+});
+phoneServer.on("error", (err) => console.warn(`PHONE: could not open port ${phonePort} for calls (${err.message}). Set PHONE_PORT in .env to a free port.`));
+phoneServer.listen(phonePort);
+
 const adminAuth = new AdminAuth(process.env.ADMIN_PASSWORD || undefined);
 app.use(
   "/api/admin",
@@ -456,7 +674,11 @@ app.use(
       kioskCount: () => kiosks.size,
       overrides: envOverrides,
       summary: () => ({
-        face: current.renderer === "image" ? "Image scene (no face)" : `${current.renderer} ${current.avatarId}`,
+        face: current.phone
+          ? `Image scene showing phone calls${current.phone.settings.phoneNumber ? ` to ${current.phone.settings.phoneNumber}` : ""}`
+          : current.renderer === "image"
+            ? "Image scene (no face)"
+            : `${current.renderer} ${current.avatarId}`,
         voice: current.voiceName,
         brain: current.genesys ? `Genesys AVA (${current.genesys.region}), Claude as backup` : `Claude ${env.claudeModel}`,
       }),

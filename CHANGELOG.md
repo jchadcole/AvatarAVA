@@ -6,6 +6,9 @@ Versions follow [semantic versioning](https://semver.org/): while we are on 0.x,
 
 ## [Unreleased]
 
+### Fixed
+- Version 3: the empty dark bar at the bottom of the scene no longer shows during a call (or on the start screen with the call box switched off).
+
 ### Added
 - Version 3: switch on the admin page's Ava tab (**Show the "Call … from your phone" box**, `phone.showCallBox`, on by default) hides or shows the start screen's phone-number box. Kiosks update when you save, also on Render; the change log records it and rollback restores it.
 - Hosting on Render (`render.yaml`, docs/RENDER.md): one HTTPS address for the kiosk, admin page, backstage screen and Version 3 calls (`PHONE_PORT=same` takes calls on the kiosk's port). `SHOWS_DIR` keeps profiles, uploaded pictures and the change log on a persistent disk (repo profiles are copied in once, never overwritten). `KIOSK_ACCESS_CODE` asks remote visitors for a code before the kiosk or backstage page opens. `MAX_VISITS_PER_DAY` and `MAX_TURNS_PER_DAY` cap daily use; once reached the kiosk says Ava is resting and calls are hung up. None of these change a local booth run unless set.

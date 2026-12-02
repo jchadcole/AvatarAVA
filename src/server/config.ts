@@ -229,6 +229,12 @@ const SceneScreenFields = z.object({
   callerTitleColor: z.string().default("#0d1b4f"),
   /** What the AVA's bubble says before a visit starts. "" leaves it empty. */
   idleText: z.string().default("Hi! Tap Start and ask me anything."),
+  /**
+   * The picture's bubble areas painted out (transparent elsewhere), laid over it to hide
+   * the bubbles between Version 3 calls. "" uses the built-in one for the built-in
+   * pictures; a custom picture without one keeps its (empty) bubbles.
+   */
+  bubbleCover: z.string().default(""),
   /** The glowing sound wave drawn over the picture, moving with the voice and the visitor's mic. */
   wave: SceneWave.default(SceneWave.parse({})),
   /** The robot's light mouth, which glows while AVA speaks. */
@@ -396,6 +402,8 @@ export const ShowFile = z.object({
       phoneNumber: z.string().default(""),
       /** false hides the start screen's "Call … from your phone" box (screen.startPrompt), e.g. while the number is not answering. */
       showCallBox: z.boolean().default(true),
+      /** true: the scene's speech bubbles (and their headings) show only while a call is on. */
+      bubblesOnlyInCall: z.boolean().default(true),
       /** Spoken first when the brain is Claude. The Genesys AVA greets callers itself. */
       greeting: z.string().optional(),
       /** Replaces kiosk lines that mention the screen or the booth, e.g. "tap one of the options". */
@@ -411,7 +419,7 @@ export const ShowFile = z.object({
       /** Silence that ends the caller's sentence. Lower answers sooner but may cut slow talkers off. */
       endpointingMs: z.number().int().min(10).max(5000).default(400),
     })
-    .default({ enabled: false, phoneNumber: "", showCallBox: true, cannedLines: {}, maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400 }),
+    .default({ enabled: false, phoneNumber: "", showCallBox: true, bubblesOnlyInCall: true, cannedLines: {}, maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400 }),
   greeting: z.string(),
   suggestedQuestions: z.array(z.string()).default([]),
   keyterms: z.array(z.string()).default([]),

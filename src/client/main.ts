@@ -65,6 +65,7 @@ interface SceneConfig {
   avaColor: string;
   callerColor: string;
   idleText: string;
+  bubbleCover: string;
   avaTitle: string;
   callerTitle: string;
   avaTitleBox: SceneBox;
@@ -546,6 +547,9 @@ function showScene(scene: SceneConfig, names: { avaName: string; avatarName: str
   const customBot = Boolean(bot.image);
   // A custom bot stands on the scene without its robot (the plate), when the scene has one.
   setSrc($<HTMLImageElement>("scene-image"), customBot && bot.plate ? bot.plate : scene.image);
+  const cover = $<HTMLImageElement>("scene-bubble-cover");
+  cover.hidden = !scene.bubbleCover;
+  if (scene.bubbleCover) setSrc(cover, scene.bubbleCover);
   const place = (id: string, box: SceneBox) =>
     Object.assign($(id).style, {
       left: `${box.left}%`,
@@ -1250,7 +1254,7 @@ interface ShowInfo {
   prewarm: boolean;
   renderer: Renderer;
   /** Version 3: visits are phone calls to this number; null for walk-up profiles. */
-  phone?: { number: string; showCallBox: boolean } | null;
+  phone?: { number: string; showCallBox: boolean; bubblesOnlyInCall: boolean } | null;
   voice: string;
 }
 
@@ -1299,6 +1303,7 @@ function applyShow(info: ShowInfo): void {
   // Version 3: a visit starts when someone phones in, so there is nothing to tap.
   document.body.classList.toggle("phone-mode", Boolean(info.phone));
   document.body.classList.toggle("no-call-box", info.phone?.showCallBox === false);
+  document.body.classList.toggle("bubbles-in-call", Boolean(info.phone?.bubblesOnlyInCall));
   sandboxBadge.hidden = !info.sandbox;
   prewarm = Boolean(info.prewarm);
   setSuggestions(startSuggestions);

@@ -159,6 +159,12 @@ const TABS: { id: string; label: string; intro?: string; fields?: Field[] }[] = 
         kind: "onoff",
         help: "Off hides the box with the number at the bottom of the start screen. Kiosks update as soon as you save (after the current call ends, if one is on screen).",
       },
+      {
+        path: "phone.bubblesOnlyInCall",
+        label: "Speech bubbles only during a call",
+        kind: "onoff",
+        help: "On: the scene's two speech bubbles appear when a call starts and disappear when it ends. Off: they always show, as in Version 2.",
+      },
       { path: "phone.greeting", label: "Phone greeting", kind: "textarea", help: "What Ava says when she answers with Claude as the brain (the Genesys AVA uses its own welcome)." },
       { path: "phone.idleResetSeconds", label: "Hang up after silence (seconds)", kind: "number", min: 10, step: 1 },
       { path: "phone.maxCallMinutes", label: "Longest call (minutes)", kind: "number", min: 1, step: 1 },

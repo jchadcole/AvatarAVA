@@ -145,7 +145,7 @@ function setupCall(settings: Partial<{ bargeIn: boolean; bargeInMinWords: number
     stt: { open: (_k, e) => ((events = e), { write: vi.fn(), close: vi.fn() }) },
     keyterms: [],
     line,
-    settings: { enabled: true, phoneNumber: "", showCallBox: true, maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400, ...settings },
+    settings: { enabled: true, phoneNumber: "", showCallBox: true, bubblesOnlyInCall: true, maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400, ...settings },
     voiceLine: async () => Buffer.alloc(4800),
     goodbye: "Bye!",
   });

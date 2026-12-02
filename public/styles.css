@@ -734,3 +734,31 @@ body.scene-mode.phone-mode.in-visit #panel,
 body.scene-mode.phone-mode.no-call-box:not(.in-visit) #panel:has(#attract-status:empty) {
   display: none;
 }
+
+/* Version 3 with "Speech bubbles only during a call" (phone.bubblesOnlyInCall): between calls the
+   bubble cover paints the bubbles out of the picture, and their words, headings and wave icons hide. */
+#scene-bubble-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+#scene-bubble-cover[hidden] {
+  display: none;
+}
+
+body.phone-mode.bubbles-in-call:not(.in-visit) #scene-bubble-cover {
+  opacity: 1;
+}
+
+#scene-frame :is(.bubble, .bubble-title, #scene-wave-ava, #scene-wave-caller) {
+  transition: opacity 0.35s ease;
+}
+
+body.phone-mode.bubbles-in-call:not(.in-visit) #scene-frame :is(.bubble, .bubble-title, #scene-wave-ava, #scene-wave-caller) {
+  opacity: 0;
+}

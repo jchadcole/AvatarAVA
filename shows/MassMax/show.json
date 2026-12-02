@@ -23,7 +23,7 @@
   "phone": {
     "enabled": true,
     "phoneNumber": "",
-    "greeting": "Hi, you've reached Mac, your MassTaxConnect host. How can I help you.",
+    "greeting": "Hi, you've reached Max, your MassTaxConnect host. How can I help you.",
     "cannedLines": {
       "didNotCatch": "Sorry, I didn't quite catch that. Could you say it again?",
       "suggest": "No problem. You could ask me what Genesys Cloud is, what the Agentic Virtual Agent can do, or how copilots help agents.",

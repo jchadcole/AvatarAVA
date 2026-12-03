@@ -6,6 +6,7 @@
  * and the change log can roll it back.
  */
 import { edgeColor, guessFacing, hasTransparency, removeBackground } from "./cutout.ts";
+import { infoTip } from "./tip.ts";
 import { botMouth, botRects, flipSpan, mouthInPicture, tvBox, tvMask, visibleSpan, type Box } from "./sceneMath.ts";
 
 type Json = Record<string, unknown>;
@@ -459,7 +460,7 @@ export function layersPane(host: LayersHost): HTMLElement {
       if (handleNode) Object.assign(handleNode.style, pct(placed));
       reflow("tv", placed);
     };
-    const slider = (label: string, key: keyof typeof values, min: number, max: number, step: number, unit: string) => {
+    const slider = (label: string, key: keyof typeof values, min: number, max: number, step: number, unit: string, tip: string) => {
       const row = document.createElement("label");
       row.className = "layer-slider";
       const name = document.createElement("span");
@@ -475,6 +476,7 @@ export function layersPane(host: LayersHost): HTMLElement {
         apply();
       });
       input.addEventListener("change", () => drawCards());
+      name.append(" ", infoTip(tip, label));
       row.append(name, input, out);
       return row;
     };
@@ -496,7 +498,15 @@ export function layersPane(host: LayersHost): HTMLElement {
       host.changed();
       void refresh();
     });
-    style.append(styleBox, document.createTextNode(" Smaller TV that nothing overlaps (untick to use the scene's big TV)"));
+    style.append(
+      styleBox,
+      document.createTextNode(" Smaller TV that nothing overlaps (untick to use the scene's big TV)"),
+      document.createTextNode(" "),
+      infoTip(
+        "Ticked: the scene's big TV is painted over and a smaller framed TV hangs where no head, plant or bubble covers it, so your whole picture can be seen. Unticked: your picture goes on the scene's own big TV, partly behind the agents' heads. The two TVs keep separate sizes and positions, so the sliders below jump when you switch.",
+        "the smaller TV",
+      ),
+    );
     const reset = document.createElement("button");
     reset.className = "link";
     reset.textContent = own ? "Put it back in its spot" : "Put it back on the TV";
@@ -509,10 +519,10 @@ export function layersPane(host: LayersHost): HTMLElement {
       title,
       style,
       help,
-      slider("Size", "size", own ? 50 : 60, own ? 170 : 200, 1, "%"),
-      slider("Wider", "shape", 60, 160, 1, "%"),
-      slider("Left / right", "x", -15, 15, 0.1, ""),
-      slider("Up / down", "y", own ? -9 : -12, own ? 9 : 12, 0.1, ""),
+      slider("Size", "size", own ? 50 : 60, own ? 170 : 200, 1, "%", "How big the TV is, compared with its standard size (100%). The smaller TV stays inside the clear part of the wall however big you make it."),
+      slider("Wider", "shape", 60, 160, 1, "%", "Makes the TV wider or narrower without changing its height. 100% is a normal TV shape."),
+      slider("Left / right", "x", -15, 15, 0.1, "", "Moves the whole TV left (negative) or right (positive) on the wall, in percent of the scene's width."),
+      slider("Up / down", "y", own ? -9 : -12, own ? 9 : 12, 0.1, "", "Moves the whole TV up (negative) or down (positive) on the wall, in percent of the scene's height."),
       reset,
     );
     return wrap;
@@ -543,6 +553,13 @@ export function layersPane(host: LayersHost): HTMLElement {
     const pictureTitle = document.createElement("p");
     pictureTitle.className = "layer-subhead";
     pictureTitle.textContent = "The picture on it";
+    pictureTitle.append(
+      " ",
+      infoTip(
+        "Show all of it: the whole picture fits on the screen, with the screen color around it (best for logos). Fill the screen: the picture covers the whole screen and the edges that don't fit are cropped (best for photos).",
+        "how the picture fits",
+      ),
+    );
     const help = document.createElement("p");
     help.className = "help";
     help.textContent =
@@ -554,7 +571,7 @@ export function layersPane(host: LayersHost): HTMLElement {
       const pic = frame.querySelector<HTMLImageElement>(".lp-tv img");
       if (pic) styleTv(pic, tv);
     };
-    const slider = (label: string, key: "zoom" | "x" | "y", min: number, max: number, step: number, show: (v: number) => string) => {
+    const slider = (label: string, key: "zoom" | "x" | "y", min: number, max: number, step: number, show: (v: number) => string, tip: string) => {
       const row = document.createElement("label");
       row.className = "layer-slider";
       const name = document.createElement("span");
@@ -573,6 +590,7 @@ export function layersPane(host: LayersHost): HTMLElement {
         host.set(`${BASE}.tv.${key}`, tv[key]);
         host.changed();
       });
+      name.append(" ", infoTip(tip, label));
       row.append(name, input, out);
       return row;
     };
@@ -588,9 +606,9 @@ export function layersPane(host: LayersHost): HTMLElement {
       void refresh();
     });
     wrap.append(
-      slider("Picture size", "zoom", 0.4, 2, 0.02, (v) => `${Math.round(v * 100)}%`),
-      slider("Left / right", "x", 0, 100, 1, (v) => `${Math.round(v)}`),
-      slider("Up / down", "y", 0, 100, 1, (v) => `${Math.round(v)}`),
+      slider("Picture size", "zoom", 0.4, 2, 0.02, (v) => `${Math.round(v * 100)}%`, "Size of your picture on the TV screen. 100% is fitted to the screen; less leaves a border of the screen color; more zooms in and crops the edges."),
+      slider("Left / right", "x", 0, 100, 1, (v) => `${Math.round(v)}`, "Which part of the picture shows when it does not fill the screen or is cropped: 0 is its left edge, 50 the middle, 100 its right edge. Moves the picture, not the TV."),
+      slider("Up / down", "y", 0, 100, 1, (v) => `${Math.round(v)}`, "Which part of the picture shows vertically: 0 is its top, 50 the middle, 100 its bottom. Moves the picture, not the TV."),
       center,
     );
 
@@ -767,7 +785,11 @@ export function layersPane(host: LayersHost): HTMLElement {
       box.type = "checkbox";
       box.checked = autoClean[layer.id] !== false;
       box.addEventListener("change", () => (autoClean[layer.id] = box.checked));
-      row.append(box, document.createTextNode(" Remove a plain background automatically when the picture has no transparency"));
+      row.append(
+        box,
+        document.createTextNode(" Remove a plain background automatically when the picture has no transparency "),
+        infoTip("Applies to the next upload. Ticked: a white, gray or checkerboard background is cut away so only the logo or mascot shows. Untick to keep the picture exactly as it is (it will show as a rectangle).", "background removal"),
+      );
       card.append(row);
       // The picture in use: say so if it has no see-through background, and offer to fix it.
       if (data.image && layer.cutout) {
@@ -816,6 +838,7 @@ export function layersPane(host: LayersHost): HTMLElement {
     for (const key of ["left", "top", "width", "height"] as const) {
       const label = document.createElement("label");
       label.textContent = `${key[0].toUpperCase()}${key.slice(1)} %`;
+      label.title = `Exact ${key} of this layer's box, in percent of the scene's ${key === "left" || key === "width" ? "width" : "height"}. Same as dragging it on the preview.`;
       const input = document.createElement("input");
       input.type = "number";
       input.step = "0.1";
@@ -837,14 +860,14 @@ export function layersPane(host: LayersHost): HTMLElement {
     if (id === "tv") {
       return [
         ...tvControls(),
-        color("Screen color", data.tv.color, `${BASE}.tv.color`, "Fills the screen around the picture when it is shown whole."),
-        range("Softness", data.tv.softness, 0, 3, 0.1, `${BASE}.tv.softness`, "0 is sharp. 1 matches the rest of the room, which is out of focus."),
+        color("Screen color", data.tv.color, `${BASE}.tv.color`, "Fills the screen around the picture when it is shown whole.", "The TV screen's color around your picture, seen when the picture is shown whole or made smaller than the screen. Use the picture's own background color (the link above can pick it) so the edges disappear."),
+        range("Softness", data.tv.softness, 0, 3, 0.1, `${BASE}.tv.softness`, "0 is sharp. 1 matches the rest of the room, which is out of focus.", "How blurred the TV picture is. 0 is perfectly sharp (easiest to read); 1 matches the slightly out-of-focus room so it looks part of the photo; higher blurs more."),
       ];
     }
     if (id === "headsetLogo") {
       return [
-        range("Logo size", data.headsetLogo.size, 0.2, 1, 0.02, `${BASE}.headsetLogo.size`, "Share of the ear cup the logo fills."),
-        color("Ear cup color", data.headsetLogo.backing, `${BASE}.headsetLogo.backing`, "Painted under the logo so the old one does not show around it."),
+        range("Logo size", data.headsetLogo.size, 0.2, 1, 0.02, `${BASE}.headsetLogo.size`, "Share of the ear cup the logo fills.", "How much of the headset's ear cup the logo covers, from 20% to 100%. Bigger is easier to see but may spill past the ear cup."),
+        color("Ear cup color", data.headsetLogo.backing, `${BASE}.headsetLogo.backing`, "Painted under the logo so the old one does not show around it.", "A color painted over the ear cup before your logo goes on, hiding the logo in the photo. Match the ear cup's own color (dark gray) so it doesn't look like a sticker."),
       ];
     }
     const mouth = data.bot.mouth;
@@ -858,7 +881,11 @@ export function layersPane(host: LayersHost): HTMLElement {
       host.changed();
       void refresh();
     });
-    row.append(check, document.createTextNode(" Light mouth on the bot"));
+    row.append(
+      check,
+      document.createTextNode(" Light mouth on the bot "),
+      infoTip("Ticked: a light strip on the bot blinks with each syllable while she talks; drag the Mouth box on the preview onto the mascot's mouth. Unticked: no mouth is drawn.", "the light mouth"),
+    );
     const mouthHelp = document.createElement("p");
     mouthHelp.className = "help";
     mouthHelp.textContent =
@@ -873,7 +900,11 @@ export function layersPane(host: LayersHost): HTMLElement {
       host.changed();
       void refresh();
     });
-    flipRow.append(flip, document.createTextNode(" Mirror it (the robot faces right, toward the agent)"));
+    flipRow.append(
+      flip,
+      document.createTextNode(" Mirror it (the robot faces right, toward the agent) "),
+      infoTip("Flips the picture left to right. Set for you on upload so the bot faces the agent like the robot does; untick if it now faces the wrong way.", "mirroring"),
+    );
     const show = range(
       "Shows from the top",
       data.bot.show,
@@ -911,7 +942,7 @@ export function layersPane(host: LayersHost): HTMLElement {
       setBox("bot", { left: centerX - width / 2, top: bottom - height, width, height });
       draw();
     };
-    const slider = (label: string, key: keyof typeof values, min: number, max: number, step: number, unit: string) => {
+    const slider = (label: string, key: keyof typeof values, min: number, max: number, step: number, unit: string, tip: string) => {
       const row = document.createElement("label");
       row.className = "layer-slider";
       const name = document.createElement("span");
@@ -927,6 +958,7 @@ export function layersPane(host: LayersHost): HTMLElement {
         apply();
       });
       input.addEventListener("change", () => drawCards());
+      name.append(" ", infoTip(tip, label));
       row.append(name, input, out);
       return row;
     };
@@ -939,16 +971,16 @@ export function layersPane(host: LayersHost): HTMLElement {
       drawCards();
     });
     wrap.append(
-      slider("Size", "size", 40, 160, 1, "%"),
-      slider("Left / right", "x", -15, 40, 0.5, ""),
-      slider("Up / down", "y", -30, 15, 0.5, ""),
+      slider("Size", "size", 40, 160, 1, "%", "How big the bot is compared with the robot (100%). It grows or shrinks around the spot where it stands, so it stays on the desk."),
+      slider("Left / right", "x", -15, 40, 0.5, "", "Moves the bot left (negative) or right (positive) from the robot's spot, in percent of the scene's width."),
+      slider("Up / down", "y", -30, 15, 0.5, "", "Moves the bot up (negative) or down (positive), in percent of the scene's height. Lower sinks more of it behind the desk."),
       reset,
     );
     return wrap;
   }
 
-  function range(label: string, value: number, min: number, max: number, step: number, path: string, help: string): HTMLElement {
-    const wrap = labelled(label, help);
+  function range(label: string, value: number, min: number, max: number, step: number, path: string, help: string, about = help): HTMLElement {
+    const wrap = labelled(label, help, about);
     const input = document.createElement("input");
     input.type = "range";
     Object.assign(input, { min: String(min), max: String(max), step: String(step), value: String(value) });
@@ -961,8 +993,8 @@ export function layersPane(host: LayersHost): HTMLElement {
     return wrap;
   }
 
-  function color(label: string, value: string, path: string, help = ""): HTMLElement {
-    const wrap = labelled(label, help);
+  function color(label: string, value: string, path: string, help = "", about = help): HTMLElement {
+    const wrap = labelled(label, help, about);
     const input = document.createElement("input");
     input.type = "color";
     input.value = /^#[0-9a-f]{6}$/i.test(value) ? value : "#000000";
@@ -986,6 +1018,15 @@ function nameField(host: LayersHost, onChange: () => void): HTMLElement {
   const label = document.createElement("label");
   label.htmlFor = "f-layers-bot-name";
   label.textContent = "Bot name on screen";
+  const head = document.createElement("div");
+  head.className = "field-head";
+  head.append(
+    label,
+    infoTip(
+      "The name in the heading over AVA's bubble. This is the same setting as Name on screen on the Basics tab: changing it here changes it there. Leave it as {{avatarName}} to always match her name.",
+      "the bot name",
+    ),
+  );
   const input = document.createElement("input");
   input.id = "f-layers-bot-name";
   input.value = String(get(host.show(), "screen.avaName") ?? host.effective("screen.avaName") ?? "");
@@ -999,16 +1040,17 @@ function nameField(host: LayersHost, onChange: () => void): HTMLElement {
   const help = document.createElement("p");
   help.className = "help";
   help.textContent =
-    "e.g. the name the agency already uses for its bot. Shown in the heading over AVA's bubble (and as her name in the human-avatar transcript). The name she speaks is set on the Ava tab.";
-  row.append(label, input, help);
+    "Same setting as Name on screen on the Basics tab. The name she speaks is Her name, also on the Basics tab.";
+  row.append(head, input, help);
   return row;
 }
 
-function labelled(text: string, help: string): HTMLElement {
+function labelled(text: string, help: string, about = help): HTMLElement {
   const wrap = document.createElement("label");
   wrap.className = "layer-extra";
   const name = document.createElement("span");
   name.textContent = text;
+  name.append(" ", infoTip(about, text));
   wrap.append(name);
   const tip = document.createElement("span");
   tip.className = "help";

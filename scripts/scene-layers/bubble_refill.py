@@ -1,17 +1,13 @@
 """Repaints the AVA's (left) bubble in public/scene-layers/<name>-bubble-cover.webp.
 
-LaMa filled that bubble with a dark, gridded smudge (a "mesh" over the bright glass
-wall behind it), which shows as a dark patch between Version 3 calls. This keeps the
-cover's shape (its alpha) and the caller's (right) bubble as they are, and refills the
-left bubble from what is around it instead:
+LaMa filled that bubble with a dark, gridded smudge over the bright glass wall behind it.
+This keeps the cover's shape (its alpha) and refills the left bubble with the photo's own
+glass wall and the desks below it: the strip just left of the bubble (from the robot-free
+plate, so the robot is not in it), repeated across the bubble. Both bubbles' covers are then evened out against the
+picture at their edges (seam_fix), so no rectangle shows.
 
-  * a smooth base that blends the colors on the hole's edge inward (a membrane fill,
-    solved coarse to fine), so it is as bright as the glass and ceiling next to it;
-  * the vertical detail just above the hole (the glass wall's mullions, ceiling edges)
-    carried down and faded out, so the wall keeps its rhythm;
-  * a slight blur and grain to match the picture's depth of field.
-
-Run: python3 scripts/scene-layers/bubble_refill.py   (no model needed)
+Run: python3 scripts/scene-layers/bubble_refill.py [folder with bubble_cover.py's LaMa covers]
+then python3 scripts/scene-layers/tv_wall.py (which paints the TV wall into the covers).
 """
 from pathlib import Path
 
@@ -69,10 +65,14 @@ def seam_fix(scene: np.ndarray, fill: np.ndarray, hole: np.ndarray, ring_of: np.
 
 # Measured on the IRS picture (3340 px wide); the robot picture's left side is the same scene.
 REF_W = 3340
-PANE = (110, 410, 280)  # one clear glass pane left of the bubble (x from, x to, down to y), used as the glass texture
-MULLION = 432  # a glass-wall post left of the bubble, copied to where the posts continue
-POSTS = (745, 1000, 1240)  # where the posts continue behind the bubble
-GLASS_END = (0.25, 0.31)  # down the picture: glass above the first, the LaMa fill (desks, heads) below the second
+# Chad's picture of the office half with no bubbles (2026-12-03), and where it lines up on the
+# scene at REF_W: its pixels are scaled by the first number and its corner goes at (top, left).
+# Found by matching the robot and the agent (correlation 0.91).
+CLEAN_REF = "office-clean-ref.jpg"
+CLEAN_REF_PLACE = (2.366, 48, 6)
+# Per scene, at REF_W: the caller's window starts at x (window frame), cross-fade width, and how
+# far below to copy the photo's own window and leaves from (clear of the lamp and the bubble).
+SHARP_WINDOW = {"irs": (2700, 60, 450)}
 
 
 def refill(name: str, scene_file: str, original_cover: Path) -> None:
@@ -84,65 +84,39 @@ def refill(name: str, scene_file: str, original_cover: Path) -> None:
     alpha = cover[..., 3]
     hole = np.zeros((H, W), bool)
     hole[:, : W // 2] = alpha[:, : W // 2] > 0
-    rows = np.where(hole.any(1))[0]
-    off = max(4, int(15 * k))
-    reach = max(8, int(60 * k))
 
-    # Each row's color just left and just right of the bubble, smoothed down the picture.
-    L = np.zeros((H, 3), np.float32)
-    R = np.zeros((H, 3), np.float32)
-    xl = np.zeros(H, int)
-    xr = np.zeros(H, int)
-    for y in rows:
-        cols = np.where(hole[y])[0]
-        xl[y], xr[y] = cols[0], cols[-1]
-        L[y] = scene[y, max(0, xl[y] - reach) : max(1, xl[y] - off)].mean(0)
-        R[y] = scene[y, min(W - 1, xr[y] + off) : min(W, xr[y] + reach)].mean(0)
-    # Lower down, the robot's head is just left of the bubble: keep the glass color from above it.
-    cut = int(0.21 * H)
-    L[cut:] = L[cut - int(10 * k) : cut].mean(0)
-    L = blur(L[:, None], 30 * k)[:, 0]
-    R = blur(R[:, None], 30 * k)[:, 0]
-
-    # Glass texture: the clear pane's fine detail, mirrored side by side across the bubble.
-    p0, p1 = int(PANE[0] * k), int(PANE[1] * k)
-    pane_hp = scene[:, p0:p1] - blur(scene[:, p0:p1], 40 * k)
-    # Below PANE's last row a plant stands in front of the pane: no texture from there.
-    pane_hp *= np.clip((PANE[2] * k - np.arange(H)) / (40 * k), 0, 1)[:, None, None]
-    tile = np.concatenate([pane_hp, pane_hp[:, ::-1]], 1)
-    reps = W // tile.shape[1] + 2
-    texture = np.tile(tile, (1, reps, 1))[:, :W]
-
-    # A glass-wall post: how much darker it is than the glass on either side, row by row.
-    m, half = int(MULLION * k), max(3, int(22 * k))
-    post = scene[:, m - half : m + half] - (scene[:, m - 2 * half : m - half].mean(1, keepdims=True) + scene[:, m + half : m + 2 * half].mean(1, keepdims=True)) / 2
-    post = blur(post, 5 * k) * 0.7
-    # The posts fade out where the glass gives way to the desks.
-    post *= np.clip((0.235 - np.arange(H) / H) / 0.05, 0, 1)[:, None, None]
-
-    xs = np.arange(W)[None, :]
-    t = np.clip((xs - xl[:, None]) / np.maximum(1, (xr - xl)[:, None]), 0, 1)
-    glass = L[:, None] * (1 - t[..., None]) + R[:, None] * t[..., None] + 1.0 * texture
-    for px in POSTS:
-        c = int(px * k)
-        glass[:, c - half : c + half] += post
-    glass = blur(glass, 2 * k)
-
-    ys = np.arange(H)[:, None] / H
-    g0, g1 = GLASS_END
-    w = np.clip((g1 - ys) / (g1 - g0), 0, 1)[..., None]
-    # LaMa's desks and heads lower down, softened so its fine grid does not show.
-    fill = glass * w + blur(cover[..., :3], 9 * k) * (1 - w)
-    fill += np.random.default_rng(7).normal(0, 1.5, fill.shape).astype(np.float32)
+    # Chad's clean picture of the office (no bubbles) lined up on the scene: what is behind the bubble.
+    ref = Image.open(LAYERS / CLEAN_REF).convert("RGB")
+    scale, top, left = CLEAN_REF_PLACE
+    rw, rh = round(ref.width * scale * k), round(ref.height * scale * k)
+    placed = np.zeros((H, W, 3), np.float32)
+    big = np.asarray(ref.resize((rw, rh), Image.LANCZOS)).astype(np.float32)
+    t, l = round(top * k), round(left * k)
+    placed[t : t + rh, l : l + rw] = big[: H - t, : W - l]
+    fill = placed
 
     out = cover.copy()
     out[..., :3][hole] = fill[hole]
-    # Both bubbles: no visible edge where the cover meets the picture (the "faint rectangles").
-    # The cover reaches ~15 px past each bubble's outline, over real background; how far the
-    # fill is off from the picture there is spread over the bubble so the two meet evenly.
-    bubbles = np.asarray(Image.fromarray(((alpha > 0) * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(int(W * 0.008) | 1))) > 0
-    out[..., :3] = seam_fix(scene, out[..., :3], bubbles, alpha > 0)
-    Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGBA").save(cover_file, quality=88)
+
+    # The caller's bubble: LaMa's fill of the window is blurrier than the real leaves around it.
+    # Where the scene is vertical (window frame, the window with its leaves), copy the photo's own
+    # pixels from straight below the bubble instead, cross-faded into LaMa's wall on the left.
+    if name in SHARP_WINDOW:
+        x_from, fade, shift = (round(v * k) for v in SHARP_WINDOW[name])
+        right = np.zeros((H, W), bool)
+        right[:, W // 2 :] = alpha[:, W // 2 :] > 0
+        ys_, xs_ = np.nonzero(right & (np.arange(W)[None, :] >= x_from - fade))
+        src = scene[np.minimum(ys_ + shift, H - 1), xs_]
+        w_ = np.clip((xs_ - (x_from - fade)) / max(1, fade), 0, 1)[:, None]
+        out[ys_, xs_, :3] = out[ys_, xs_, :3] * (1 - w_) + src * w_
+    # Both bubbles: even the cover out against the picture where they meet. Measured only on
+    # the cover's margin of real background (not the bubbles' white or their outlines).
+    r, g, b = scene[..., 0], scene[..., 1], scene[..., 2]
+    paint = ((r > 200) & (g > 200) & (b > 200)) | ((r > 170) & (g < 150) & (b < 110)) | ((b > 190) & (r < 70))
+    paint = np.asarray(Image.fromarray(paint.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(int(W * 0.003) | 1))) > 0
+    bubbles = np.asarray(Image.fromarray(((alpha > 0) * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(int(W * 0.004) | 1))) > 0
+    out[..., :3] = seam_fix(scene, out[..., :3], bubbles, (alpha > 0) & ~paint)
+    Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGBA").save(cover_file, quality=90)
     print(cover_file, cover_file.stat().st_size)
 
 

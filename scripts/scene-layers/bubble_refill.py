@@ -70,6 +70,9 @@ REF_W = 3340
 # Found by matching the robot and the agent (correlation 0.91).
 CLEAN_REF = "office-clean-ref.jpg"
 CLEAN_REF_PLACE = (2.366, 48, 6)
+# Per scene, at REF_W: the caller's window starts at x (window frame), cross-fade width, and how
+# far below to copy the photo's own window and leaves from (clear of the lamp and the bubble).
+SHARP_WINDOW = {"irs": (2700, 60, 450)}
 
 
 def refill(name: str, scene_file: str, original_cover: Path) -> None:
@@ -94,6 +97,18 @@ def refill(name: str, scene_file: str, original_cover: Path) -> None:
 
     out = cover.copy()
     out[..., :3][hole] = fill[hole]
+
+    # The caller's bubble: LaMa's fill of the window is blurrier than the real leaves around it.
+    # Where the scene is vertical (window frame, the window with its leaves), copy the photo's own
+    # pixels from straight below the bubble instead, cross-faded into LaMa's wall on the left.
+    if name in SHARP_WINDOW:
+        x_from, fade, shift = (round(v * k) for v in SHARP_WINDOW[name])
+        right = np.zeros((H, W), bool)
+        right[:, W // 2 :] = alpha[:, W // 2 :] > 0
+        ys_, xs_ = np.nonzero(right & (np.arange(W)[None, :] >= x_from - fade))
+        src = scene[np.minimum(ys_ + shift, H - 1), xs_]
+        w_ = np.clip((xs_ - (x_from - fade)) / max(1, fade), 0, 1)[:, None]
+        out[ys_, xs_, :3] = out[ys_, xs_, :3] * (1 - w_) + src * w_
     # Both bubbles: even the cover out against the picture where they meet. Measured only on
     # the cover's margin of real background (not the bubbles' white or their outlines).
     r, g, b = scene[..., 0], scene[..., 1], scene[..., 2]

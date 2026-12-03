@@ -17,8 +17,6 @@ from PIL import Image, ImageFilter
 ROOT = Path(__file__).resolve().parents[2]
 LAYERS = ROOT / "public" / "scene-layers"
 SCENES = {"robot": "ava-scene.jpg", "irs": "ava-scene-irs.jpg"}
-# The same pictures with the robot painted out (bot layer plates): their glass wall and desks go all the way down.
-PLATES = {"robot": "scene-layers/robot-plate.jpg", "irs": "scene-layers/irs-plate.jpg"}
 
 
 def _box(a: np.ndarray, r: int, axis: int) -> np.ndarray:
@@ -67,10 +65,11 @@ def seam_fix(scene: np.ndarray, fill: np.ndarray, hole: np.ndarray, ring_of: np.
 
 # Measured on the IRS picture (3340 px wide); the robot picture's left side is the same scene.
 REF_W = 3340
-STRIP = (300, 160, 40)  # real glass wall left of the bubble: from x, period, overlap (the overlap blends one repeat into the next)
-GLASS_END = (0.29, 0.36)  # down the picture: glass above the first, desks below the second
-LAMA_BLUR = 5  # px at REF_W
-STRETCH = 1.9  # the strip is widened this much, so its posts repeat about as far apart as the wall's own
+# Chad's picture of the office half with no bubbles (2026-12-03), and where it lines up on the
+# scene at REF_W: its pixels are scaled by the first number and its corner goes at (top, left).
+# Found by matching the robot and the agent (correlation 0.91).
+CLEAN_REF = "office-clean-ref.jpg"
+CLEAN_REF_PLACE = (2.366, 48, 6)
 
 
 def refill(name: str, scene_file: str, original_cover: Path) -> None:
@@ -83,21 +82,15 @@ def refill(name: str, scene_file: str, original_cover: Path) -> None:
     hole = np.zeros((H, W), bool)
     hole[:, : W // 2] = alpha[:, : W // 2] > 0
 
-    # The glass wall behind the bubble: the photo's own glass just left of the bubble, repeated
-    # rightward from where it ends (so it continues the real wall without a seam).
-    x0, P, ov = int(STRIP[0] * k), int(STRIP[1] * k), int(STRIP[2] * k)
-    plate = np.asarray(Image.open(ROOT / "public" / PLATES[name]).convert("RGB").resize((W, H))).astype(np.float32)
-    strip = plate[:, x0 : x0 + P + ov]
-    tile = strip[:, :P].copy()
-    w = (np.arange(ov) / ov)[None, :, None]
-    tile[:, :ov] = (1 - w) * strip[:, P : P + ov] + w * strip[:, :ov]
-    xs = np.arange(W)
-    glass = tile[:, np.floor(np.maximum(xs - (x0 + P), 0) / STRETCH).astype(int) % P]
-
-    # Lower down the glass gives way to desks and heads: LaMa's, softened so its grid does not show.
-    ys = np.arange(H)[:, None, None] / H
-    wv = np.clip((GLASS_END[1] - ys) / (GLASS_END[1] - GLASS_END[0]), 0, 1)
-    fill = glass * wv + blur(cover[..., :3], LAMA_BLUR * k) * (1 - wv)
+    # Chad's clean picture of the office (no bubbles) lined up on the scene: what is behind the bubble.
+    ref = Image.open(LAYERS / CLEAN_REF).convert("RGB")
+    scale, top, left = CLEAN_REF_PLACE
+    rw, rh = round(ref.width * scale * k), round(ref.height * scale * k)
+    placed = np.zeros((H, W, 3), np.float32)
+    big = np.asarray(ref.resize((rw, rh), Image.LANCZOS)).astype(np.float32)
+    t, l = round(top * k), round(left * k)
+    placed[t : t + rh, l : l + rw] = big[: H - t, : W - l]
+    fill = placed
 
     out = cover.copy()
     out[..., :3][hole] = fill[hole]

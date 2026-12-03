@@ -212,3 +212,15 @@ describe("smaller TV of its own", () => {
     expect(tvBox({ style: "scene", box, ownBox })).toEqual(box);
   });
 });
+
+describe("layer boxes past the scene's edge", () => {
+  it("saves a bot slid or grown past the left edge (admin sliders allow it)", async () => {
+    const { ShowFile } = await import("../src/server/config.ts");
+    const base = JSON.parse(fs.readFileSync(path.join(showsDir, "demo", "show.json"), "utf8"));
+    // Size 140% around the robot's spot: 2.24 + 22.9/2 - 22.9*1.4/2 = -2.34.
+    base.screen = { scene: { layers: { bot: { image: "uploads/x.png", box: { left: -2.34, top: 1.99, width: 32.06, height: 81.76 } } } } };
+    expect(ShowFile.safeParse(base).success).toBe(true);
+    base.screen.scene.layers.bot.box.left = -150;
+    expect(ShowFile.safeParse(base).success).toBe(false);
+  });
+});

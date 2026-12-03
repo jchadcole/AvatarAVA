@@ -22,6 +22,23 @@ const SceneBox = z.object({
 });
 
 /**
+ * A picture layer's box (the TV, the headset logo, the bot), in percent of the scene.
+ * It may hang past the scene's edges: a bot made bigger or slid left from the robot's
+ * spot by the admin page's sliders starts left of the picture, and the kiosk simply
+ * crops what is outside the scene. A box entirely outside the scene is refused.
+ */
+const LayerBox = z
+  .object({
+    left: z.number().min(-100).max(100),
+    top: z.number().min(-100).max(100),
+    width: z.number().min(0.5).max(300),
+    height: z.number().min(0.5).max(300),
+  })
+  .refine((b) => b.left < 100 && b.top < 100 && b.left + b.width > 0 && b.top + b.height > 0, {
+    message: "the box must overlap the scene; it is entirely outside it",
+  });
+
+/**
  * The animated sound wave in the scene. Its box is in percent of the picture; bar
  * heights are fractions of the box's height, and spacing and barWidth fractions of
  * its width. The defaults sit on the wave in the built-in picture, whose own bars
@@ -97,7 +114,7 @@ const SceneTvLayer = z.object({
   /** What to show on the TV: "" keeps the picture's own screen. */
   image: z.string().default(""),
   /** The TV's screen in the picture. */
-  box: SceneBox.default({ left: 47.4, top: 11.4, width: 20.3, height: 18.4 }),
+  box: LayerBox.default({ left: 47.4, top: 11.4, width: 20.3, height: 18.4 }),
   /**
    * A black-and-white picture the size of `box` (white = TV, black = whatever is
    * in front of it, like heads), so people in front stay in front. "" for none.
@@ -139,7 +156,7 @@ const SceneHeadsetLogoLayer = z.object({
   /** The logo on the live agent's headset: "" keeps the picture's own. */
   image: z.string().default(""),
   /** The headset's ear cup. */
-  box: SceneBox.default({ left: 47.03, top: 39.63, width: 2.09, height: 4.44 }),
+  box: LayerBox.default({ left: 47.03, top: 39.63, width: 2.09, height: 4.44 }),
   /** Ear-cup color painted under the logo, so the old logo does not show around it. "" paints nothing. */
   backing: z.string().default("#121418"),
   /** Share of the ear cup the logo fills. */
@@ -150,7 +167,7 @@ const SceneBotLayer = z.object({
   /** The bot, e.g. an agency mascot with a transparent background: "" keeps the scene's robot. */
   image: z.string().default(""),
   /** Where the bot stands. The default is where the scene's robot is. */
-  box: SceneBox.default({ left: 2.24, top: 25.37, width: 22.9, height: 58.4 }),
+  box: LayerBox.default({ left: 2.24, top: 25.37, width: 22.9, height: 58.4 }),
   /** The scene without its robot, shown behind a custom bot. "" keeps the picture (the robot shows behind). */
   plate: z.string().default("/scene-layers/robot-plate.jpg"),
   /** What stands in front of the robot (laptop, desk, plants), cut out, so a custom bot sits behind it. "" for none. */

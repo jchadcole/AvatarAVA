@@ -5,7 +5,7 @@
  * finding says what to change and where.
  */
 
-import type { Read } from "./adminFields.ts";
+import { ELEVENLABS_VOICES, type Read } from "./adminFields.ts";
 
 export interface Finding {
   /** "error": the profile won't start or a visible part breaks. "warn": two settings disagree. */
@@ -17,23 +17,9 @@ export interface Finding {
 const DEEPGRAM_FEMALE = /^aura-2-(thalia|asteria|luna|athena|hera|andromeda|aurora|callista|cora|cordelia|delia|electra|harmonia|helena|iris|juno|minerva|ophelia|pandora|phoebe|selene|theia|vesta|amalthea)-/;
 const DEEPGRAM_MALE = /^aura-2-(orpheus|arcas|apollo|aries|atlas|draco|hermes|hyperion|janus|jupiter|mars|neptune|odysseus|orion|pluto|saturn|zeus)-/;
 
-/** ElevenLabs premade voices by gender (the ones offered on this page and in the project so far). */
-const ELEVEN_FEMALE = new Set([
-  "Qm3vYqvY6yNUsbo2dIyn", // Ava
-  "EXAVITQu4vr4xnSDxMaL", // Sarah
-  "XrExE9yKIg1WjnnlVkGX", // Matilda
-  "hpp4J3VqNfWAUOO0d1Us", // Bella
-  "Xb7hH8MSUJpSbSDYk0k2", // Alice
-]);
-const ELEVEN_MALE = new Set([
-  "cjVigY5qzO86Huf0OWal", // Eric
-  "iP95p4xoKVk53GoZ742B", // Chris
-  "nPczCjzI2devNBz1zQrb", // Brian
-  "bIHbv24MWmeRgasZH58o", // Will
-  "CwhRBWXzGAHq8TQ4Fs17", // Roger
-  "onwK4e9ZLuTAKqWW03F9", // Daniel
-  "JBFqnCBsd6RMkjVDRZzb", // George
-]);
+/** ElevenLabs voices by gender: the ones offered by name on the Face & voice tab. */
+const ELEVEN_FEMALE = new Set(ELEVENLABS_VOICES.filter((v) => v.gender === "female").map((v) => v.id));
+const ELEVEN_MALE = new Set(ELEVENLABS_VOICES.filter((v) => v.gender === "male").map((v) => v.id));
 
 function str(value: unknown): string {
   return typeof value === "string" ? value : "";

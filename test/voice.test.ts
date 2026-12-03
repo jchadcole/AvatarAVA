@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ElevenLabsTts, elevenLabsPlanCheck, FallbackTts, type Tts } from "../src/server/voice.ts";
+import { ElevenLabsTts, elevenLabsPlanCheck, FallbackTts, pcmToWav, type Tts } from "../src/server/voice.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -111,5 +111,18 @@ describe("elevenLabsPlanCheck", () => {
   it("says when the key itself is rejected", async () => {
     reply({ detail: { status: "invalid_api_key" } }, 401);
     expect((await elevenLabsPlanCheck("key")).message).toMatch(/rejected the API key/);
+  });
+});
+
+describe("pcmToWav", () => {
+  it("wraps 24 kHz mono PCM in a playable WAV header", () => {
+    const pcm = Buffer.alloc(480);
+    const wav = pcmToWav(pcm);
+    expect(wav.length).toBe(44 + 480);
+    expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(wav.toString("ascii", 8, 12)).toBe("WAVE");
+    expect(wav.readUInt32LE(24)).toBe(24000);
+    expect(wav.readUInt16LE(22)).toBe(1);
+    expect(wav.readUInt32LE(40)).toBe(480);
   });
 });

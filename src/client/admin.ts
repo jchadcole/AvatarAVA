@@ -5,7 +5,7 @@
  */
 
 import { checkSettings } from "./adminChecks.ts";
-import { TABS, type Field, type Read } from "./adminFields.ts";
+import { ELEVENLABS_VOICES, TABS, type Field, type Read } from "./adminFields.ts";
 import { layersPane } from "./adminLayers.ts";
 import { infoTip } from "./tip.ts";
 
@@ -434,6 +434,82 @@ function sectionBox(section: { title: string; intro?: string; fields: Field[] })
   return box;
 }
 
+const OTHER_VOICE = "__other__";
+
+/** A named list of ElevenLabs voices, a box for any other voice ID, and a button that plays a sample. */
+function voicePicker(field: Field, id: string, value: string): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "voice-wrap";
+  const select = document.createElement("select");
+  select.id = id;
+  for (const [gender, label] of [["female", "Female"], ["male", "Male"]] as const) {
+    const optgroup = document.createElement("optgroup");
+    optgroup.label = label;
+    for (const voice of ELEVENLABS_VOICES.filter((v) => v.gender === gender)) optgroup.append(new Option(voice.name, voice.id));
+    select.append(optgroup);
+  }
+  select.append(new Option("Other (paste a voice ID)", OTHER_VOICE));
+  const known = ELEVENLABS_VOICES.some((v) => v.id === value);
+  select.value = known ? value : OTHER_VOICE;
+
+  const custom = document.createElement("input");
+  custom.type = "text";
+  custom.placeholder = "ElevenLabs voice ID";
+  custom.setAttribute("aria-label", `${field.label} ID`);
+  custom.value = known ? "" : value;
+  custom.hidden = known;
+
+  const play = document.createElement("button");
+  play.type = "button";
+  play.textContent = "Play";
+  const status = document.createElement("span");
+  status.className = "voice-status";
+
+  const current = () => (select.value === OTHER_VOICE ? custom.value.trim() : select.value);
+  const update = () => {
+    custom.hidden = select.value !== OTHER_VOICE;
+    set(draft!.show, field.path, current());
+    updateSaveBar();
+  };
+  select.addEventListener("change", () => {
+    update();
+    if (select.value === OTHER_VOICE) custom.focus();
+  });
+  custom.addEventListener("input", update);
+
+  let audio: HTMLAudioElement | null = null;
+  play.addEventListener("click", async () => {
+    const voiceId = current();
+    if (!voiceId) return;
+    audio?.pause();
+    play.disabled = true;
+    status.textContent = "Loading…";
+    try {
+      const name = String(get(draft!.show, "avatarName") ?? get(loaded!.effective, "avatarName") ?? "Ava");
+      const res = await fetch("/api/admin/voice-sample", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}) },
+        body: JSON.stringify({ voiceId, text: `Hi! I'm ${name}. Thanks for stopping by. What can I help you with today?` }),
+        credentials: "same-origin",
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || `Sample failed (${res.status})`);
+      }
+      audio = new Audio(URL.createObjectURL(await res.blob()));
+      await audio.play();
+      status.textContent = "";
+    } catch (err) {
+      status.textContent = err instanceof Error ? err.message : String(err);
+    } finally {
+      play.disabled = false;
+    }
+  });
+
+  wrap.append(select, custom, play, status);
+  return wrap;
+}
+
 function fieldRow(field: Field): HTMLElement {
   const row = document.createElement("div");
   row.className = `field ${field.kind}`;
@@ -450,6 +526,16 @@ function fieldRow(field: Field): HTMLElement {
 
   const own = get(draft!.show, field.path);
   const value = own ?? get(loaded!.effective, field.path) ?? "";
+  if (field.kind === "voice") {
+    row.append(voicePicker(field, id, String(value)));
+    if (field.help) {
+      const help = document.createElement("p");
+      help.className = "help";
+      help.textContent = field.help;
+      row.append(help);
+    }
+    return row;
+  }
   let input: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
   if (field.kind === "textarea" || field.kind === "lines") {
     input = document.createElement("textarea");

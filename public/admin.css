@@ -508,6 +508,33 @@ details.group.folded summary .unused-note {
   color: var(--muted);
 }
 
+.voice-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.voice-wrap select,
+.voice-wrap input[type="text"] {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.voice-wrap button {
+  flex: none;
+}
+
+.voice-status {
+  flex-basis: 100%;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.voice-status:empty {
+  display: none;
+}
+
 .color-wrap {
   display: flex;
   gap: 8px;

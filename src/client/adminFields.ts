@@ -8,7 +8,27 @@
  * say why instead of letting two settings quietly fight each other.
  */
 
-export type Kind = "text" | "textarea" | "lines" | "color" | "number" | "select" | "onoff";
+export type Kind = "text" | "textarea" | "lines" | "color" | "number" | "select" | "onoff" | "voice";
+
+/**
+ * ElevenLabs voices offered by name for "voice" fields. The premade ones come with
+ * every ElevenLabs account; on a paid plan their audio may be used commercially.
+ * Any other voice in the account's library can still be pasted in as an ID.
+ */
+export const ELEVENLABS_VOICES: { gender: "female" | "male"; id: string; name: string }[] = [
+  { gender: "female", id: "Qm3vYqvY6yNUsbo2dIyn", name: "Ava: clear, warm educator (American)" },
+  { gender: "female", id: "EXAVITQu4vr4xnSDxMaL", name: "Sarah: mature, reassuring (American)" },
+  { gender: "female", id: "XrExE9yKIg1WjnnlVkGX", name: "Matilda: knowledgeable, professional (American)" },
+  { gender: "female", id: "hpp4J3VqNfWAUOO0d1Us", name: "Bella: professional, bright, warm (American)" },
+  { gender: "female", id: "Xb7hH8MSUJpSbSDYk0k2", name: "Alice: clear, engaging (British)" },
+  { gender: "male", id: "cjVigY5qzO86Huf0OWal", name: "Eric: smooth, trustworthy (American)" },
+  { gender: "male", id: "iP95p4xoKVk53GoZ742B", name: "Chris: charming, down to earth (American)" },
+  { gender: "male", id: "nPczCjzI2devNBz1zQrb", name: "Brian: deep, resonant, comforting (American)" },
+  { gender: "male", id: "bIHbv24MWmeRgasZH58o", name: "Will: relaxed, optimistic, young (American)" },
+  { gender: "male", id: "CwhRBWXzGAHq8TQ4Fs17", name: "Roger: laid back, casual (American)" },
+  { gender: "male", id: "onwK4e9ZLuTAKqWW03F9", name: "Daniel: steady broadcaster (British)" },
+  { gender: "male", id: "JBFqnCBsd6RMkjVDRZzb", name: "George: warm storyteller (British)" },
+];
 
 /** Reads a setting as the kiosk would use it: the unsaved edit if there is one, else the saved value or its default. */
 export type Read = (path: string) => unknown;
@@ -393,9 +413,9 @@ export const TABS: Tab[] = [
         fields: [
           {
             path: "elevenLabsVoiceId",
-            label: "ElevenLabs voice ID",
-            kind: "text",
-            tip: "Her main voice, an ElevenLabs voice ID. Changing it changes how she sounds on the kiosk and on phone calls, from the next visit.",
+            label: "ElevenLabs voice",
+            kind: "voice",
+            tip: "Her main voice. Pick a female or male voice by name, or Other to paste any voice ID from your ElevenLabs library; Play speaks a sample before you save. Changing it changes how she sounds on the kiosk and on phone calls, from the next visit.",
           },
           {
             path: "voice",

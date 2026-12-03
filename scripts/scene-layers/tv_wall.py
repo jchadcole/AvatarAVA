@@ -13,13 +13,18 @@ from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
 LAYERS = ROOT / "public" / "scene-layers"
-WALL_BOX = (46.6, 10.3, 22.0, 20.4)  # left, top, width, height: the old TV with its frame
+WALL_BOX = (46.6, 10.3, 26.4, 20.4)  # left, top, width, height: the old TV with its frame, out to the divider
 SCREEN_BOX = (47.4, 11.4, 20.3, 18.4)  # the old TV's screen, which its mask covers
-RIGHT_EDGE = 68.3  # the caller's bubble and the line down to the caller start here
+# The glowing diagonal between the two sides, as x% = a + b * y% (fitted to each picture's line).
+# The wall stops GAP percent short of it, so the line and the caller's side stay as they are.
+DIVIDER = {"robot": (74.621, -0.2121), "irs": (74.755, -0.2230)}
+GAP = 0.55
+OUTLINE = 0.0036  # the painted bubbles' outline width, as a share of the picture's width
+PLAIN_WALL_END = 67.3  # right of this, the wall color is carried over from the left (see build)
 SCENES = {"robot": ("ava-scene.jpg", "robot-tv-mask.png"), "irs": ("ava-scene-irs.jpg", "irs-tv-mask.png")}
 
 
-def build(scene_file: str, mask_file: str) -> Image.Image:
+def build(name: str, scene_file: str, mask_file: str) -> Image.Image:
     im = Image.open(ROOT / "public" / scene_file).convert("RGB")
     W, H = im.size
     a = np.asarray(im).astype(np.float32)
@@ -42,6 +47,10 @@ def build(scene_file: str, mask_file: str) -> Image.Image:
     k = W // 60
     kernel = np.ones(2 * k + 1) / (2 * k + 1)
     smooth = lambda row: np.stack([np.convolve(np.pad(row[:, c], k, mode="edge"), kernel, mode="same")[k:-k] for c in range(3)], 1)
+    # Near the divider the room above and below is lit blue by the line's glow and the old
+    # TV's side panel: carry the plain wall color from further left out to the divider.
+    plain = px(PLAIN_WALL_END, W)
+    top[plain:], bottom[plain:] = top[plain - band : plain].mean(0), bottom[plain - band : plain].mean(0)
     top, bottom = smooth(top), smooth(bottom)
     fill = a.copy()
     t = np.linspace(0, 1, y1 - y0)[:, None, None]
@@ -52,14 +61,43 @@ def build(scene_file: str, mask_file: str) -> Image.Image:
     hole = np.zeros((H, W), np.uint8)
     hole[y0:y1, x0:x1] = 255
     hole = np.asarray(Image.fromarray(hole).filter(ImageFilter.GaussianBlur(W / 800))).astype(np.float32) / 255
-    # Nothing right of the caller's bubble edge: the line and the caller's side stay.
-    keep[:, px(RIGHT_EDGE, W):] = 0
+    # Nothing on or past the diagonal divider: the line and the caller's side stay.
+    a_pct, b_pct = DIVIDER[name]
+    xs = np.arange(W)[None, :] / W * 100
+    ys = np.arange(H)[:, None] / H * 100
+    edge = a_pct + b_pct * ys - GAP
+    keep *= np.clip((edge - xs) / 0.25, 0, 1).astype(np.float32)
+
+    # The caller's painted bubble pokes over the divider: leave it whole (see-through here),
+    # outline included, and nothing more, so the wall (not the old TV's blue) meets the outline.
+    # The bubble is its white inside (within the bubble cover's right half) grown by the outline.
+    cover_file = LAYERS / f"{name}-bubble-cover.webp"
+    cover = Image.open(cover_file).convert("RGBA")
+    covered = np.zeros((H, W), bool)
+    covered[:, W // 2 :] = np.asarray(cover.getchannel("A"))[:, W // 2 :] > 0
+    white = (a > 215).all(2) & (a.max(2) - a.min(2) < 45) & covered
+    outline = int(W * OUTLINE) * 2 + 1
+    inside = Image.fromarray(white.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))
+    bubble = inside.filter(ImageFilter.MaxFilter(outline)).filter(ImageFilter.GaussianBlur(W / 2400))
+    keep *= 1 - np.asarray(bubble).astype(np.float32) / 255
+
+    # Between Version 3 calls the bubble cover paints that bubble out, and the wall goes over
+    # the cover: so where the cover meets the wall, it gets the wall too (no old TV showing).
+    wall_alpha = hole * np.clip((edge - xs) / 0.25, 0, 1)
+    c = np.asarray(cover).astype(np.float32)
+    caller = np.zeros((H, W), np.float32)
+    caller[:, W // 2 :] = 1
+    w = (wall_alpha * caller)[..., None]
+    c[..., :3] = c[..., :3] * (1 - w) + fill * w
+    Image.fromarray(c.clip(0, 255).astype(np.uint8), "RGBA").save(cover_file, quality=88)
+
     alpha = (hole * keep)[y0:y1, x0:x1]
     patch = np.dstack([fill[y0:y1, x0:x1].clip(0, 255), alpha * 255]).astype(np.uint8)
     return Image.fromarray(patch, "RGBA")
 
 
+# Run after bubble_refill.py: this also paints the wall into the bubble covers.
 for name, (scene_file, mask_file) in SCENES.items():
     out = LAYERS / f"{name}-tv-wall.webp"
-    build(scene_file, mask_file).save(out, quality=90)
+    build(name, scene_file, mask_file).save(out, quality=90)
     print(out, out.stat().st_size)

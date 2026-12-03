@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadScreen } from "../src/server/config.ts";
 import { describeChanges } from "../src/server/profiles.ts";
-import { assetUrl, saveUpload, sceneForKiosk, UploadError } from "../src/server/sceneAssets.ts";
+import { assetUrl, DEFAULT_TV_IMAGE, defaultTvImage, saveUpload, sceneForKiosk, UploadError } from "../src/server/sceneAssets.ts";
 import { botMouth, botRects, mouthInPicture, tvBox, tvMask } from "../src/client/sceneMath.ts";
 
 const showsDir = path.join(import.meta.dirname, "..", "shows");
@@ -64,6 +64,16 @@ describe("scene layers", () => {
     expect(out.layers.bot.image).toBe("https://example.com/m.png");
     expect(out.layers.headsetLogo.image).toBe("");
     expect(assetUrl("logo.png", "/x")).toBe("/x/logo.png");
+  });
+
+  it("hangs the Genesys TV in Version 3 when no TV picture is set, and keeps a set one", () => {
+    const tv = (scene: object, version?: number) =>
+      sceneForKiosk(loadScreen(tempShow(scene), "t").scene, "/show-assets", defaultTvImage(version)).layers.tv.image;
+    expect(tv({ preset: "irs-example" }, 3)).toBe(DEFAULT_TV_IMAGE);
+    expect(tv({ preset: "irs-example" }, 2)).toBe("");
+    expect(tv({ preset: "irs-example" })).toBe("");
+    expect(tv({ layers: { tv: { image: "uploads/dor.png" } } }, 3)).toBe("/show-assets/uploads/dor.png");
+    expect(fs.existsSync(path.join(publicDir, DEFAULT_TV_IMAGE))).toBe(true);
   });
 
   it("covers the built-in pictures' bubbles, and no one else's unless set", () => {

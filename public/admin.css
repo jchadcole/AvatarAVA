@@ -681,6 +681,53 @@ textarea.invalid {
   margin: 12px 0 16px;
 }
 
+/* Pinned: the preview stays at the top of the window while the cards below
+   scroll, sized so the cards always keep most of the window. */
+.layers-stage.pinned {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0 -24px 16px;
+  padding: 10px 24px 4px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 6px 12px -10px rgba(0, 0, 0, 0.35);
+}
+
+.layers-stage.pinned .layers-frame {
+  /* 1.774 is the frame's aspect ratio: the preview is at most 42% of the window tall. */
+  width: min(100%, calc(42vh * 1.774));
+  margin: 0 auto;
+}
+
+.layers-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.layers-status-row .layers-status {
+  margin: 6px 0;
+}
+
+.layers-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.layers-pin input {
+  width: auto;
+  margin: 0;
+}
+
 .layers-frame {
   position: relative;
   width: 100%;

@@ -28,6 +28,16 @@ describe("phone audio", () => {
     expect(peak).toBeGreaterThan(8000);
     expect(peak).toBeLessThan(11000);
   });
+
+  it("keeps the top of the phone band (the s in Max) and drops what would alias", () => {
+    const peakAt = (hz: number) => {
+      const pcm = Buffer.alloc(4800 * 2);
+      for (let i = 0; i < 4800; i++) pcm.writeInt16LE(Math.round(10000 * Math.sin((2 * Math.PI * hz * i) / 24000)), i * 2);
+      return Math.max(...[...pcm24kToMulaw8k(pcm).subarray(200, 1400)].map((b) => Math.abs(mulawToLinear(b))));
+    };
+    expect(peakAt(3400)).toBeGreaterThan(9000);
+    expect(peakAt(5000)).toBeLessThan(500);
+  });
 });
 
 class FakeSocket extends EventEmitter {
@@ -135,7 +145,7 @@ function setupCall(settings: Partial<{ bargeIn: boolean; bargeInMinWords: number
     stt: { open: (_k, e) => ((events = e), { write: vi.fn(), close: vi.fn() }) },
     keyterms: [],
     line,
-    settings: { enabled: true, phoneNumber: "", maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400, ...settings },
+    settings: { enabled: true, phoneNumber: "", showCallBox: true, bubblesOnlyInCall: true, maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400, ...settings },
     voiceLine: async () => Buffer.alloc(4800),
     goodbye: "Bye!",
   });
@@ -220,5 +230,11 @@ describe("Version 3 phone settings (show.json \"phone\")", () => {
     const shows = path.resolve("shows");
     const show = loadShow(shows, "demo-phone");
     expect(show.screen.startPrompt).toContain(show.phone.phoneNumber || "Ava's number");
+  });
+
+  it("shows the call box unless a profile turns it off", () => {
+    const shows = path.resolve("shows");
+    expect(loadShow(shows, "demo-phone").phone.showCallBox).toBe(true);
+    expect(toPhoneShow(loadShow(shows, "demo-phone")).phone.showCallBox).toBe(true);
   });
 });

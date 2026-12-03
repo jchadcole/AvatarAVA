@@ -4,8 +4,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadScreen } from "../src/server/config.ts";
 import { describeChanges } from "../src/server/profiles.ts";
-import { assetUrl, saveUpload, sceneForKiosk, UploadError } from "../src/server/sceneAssets.ts";
-import { botMouth, botRects, mouthInPicture } from "../src/client/sceneMath.ts";
+import { assetUrl, DEFAULT_TV_IMAGE, defaultTvImage, saveUpload, sceneForKiosk, UploadError } from "../src/server/sceneAssets.ts";
+import { botMouth, botRects, mouthInPicture, tvBox, tvMask } from "../src/client/sceneMath.ts";
 
 const showsDir = path.join(import.meta.dirname, "..", "shows");
 const publicDir = path.join(import.meta.dirname, "..", "public");
@@ -64,6 +64,27 @@ describe("scene layers", () => {
     expect(out.layers.bot.image).toBe("https://example.com/m.png");
     expect(out.layers.headsetLogo.image).toBe("");
     expect(assetUrl("logo.png", "/x")).toBe("/x/logo.png");
+  });
+
+  it("hangs the Genesys TV in Version 3 when no TV picture is set, and keeps a set one", () => {
+    const tv = (scene: object, version?: number) =>
+      sceneForKiosk(loadScreen(tempShow(scene), "t").scene, "/show-assets", defaultTvImage(version)).layers.tv.image;
+    expect(tv({ preset: "irs-example" }, 3)).toBe(DEFAULT_TV_IMAGE);
+    expect(tv({ preset: "irs-example" }, 2)).toBe("");
+    expect(tv({ preset: "irs-example" })).toBe("");
+    expect(tv({ layers: { tv: { image: "uploads/dor.png" } } }, 3)).toBe("/show-assets/uploads/dor.png");
+    expect(fs.existsSync(path.join(publicDir, DEFAULT_TV_IMAGE))).toBe(true);
+  });
+
+  it("covers the built-in pictures' bubbles, and no one else's unless set", () => {
+    const cover = (scene: object) => sceneForKiosk(loadScreen(tempShow(scene), "t").scene, "/show-assets").bubbleCover;
+    expect(cover({})).toBe("/scene-layers/robot-bubble-cover.webp");
+    expect(cover({ preset: "irs-example" })).toBe("/scene-layers/irs-bubble-cover.webp");
+    expect(cover({ image: "uploads/mine.jpg" })).toBe("");
+    expect(cover({ image: "uploads/mine.jpg", bubbleCover: "uploads/mine-cover.webp" })).toBe("/show-assets/uploads/mine-cover.webp");
+    for (const file of ["robot-bubble-cover.webp", "irs-bubble-cover.webp"]) {
+      expect(fs.existsSync(path.join(publicDir, "scene-layers", file))).toBe(true);
+    }
   });
 });
 
@@ -138,5 +159,56 @@ describe("custom bot placement", () => {
     const back = mouthInPicture(picture, flipped, true);
     expect(back.left).toBeCloseTo(60);
     expect(back.top).toBeCloseTo(30);
+  });
+});
+
+describe("TV picture fit", () => {
+  it("defaults to the picture centered at full size", () => {
+    const { tv } = loadScreen(tempShow(), "t").scene.layers;
+    expect([tv.fit, tv.zoom, tv.x, tv.y]).toEqual(["cover", 1, 50, 50]);
+  });
+
+  it("ships the Mass. DOR sample and the TV template", () => {
+    expect(fs.existsSync(path.join(publicDir, "scene-layers", "examples", "tv-mass-dor.jpg"))).toBe(true);
+    expect(fs.existsSync(path.join(publicDir, "scene-layers", "tv-template.png"))).toBe(true);
+  });
+});
+
+describe("TV matte", () => {
+  it("uses the scene-wide matte of each built-in scene, lined up with the box wherever it goes", () => {
+    expect(loadScreen(tempShow(), "t").scene.layers.tv.matte).toBe("/scene-layers/robot-tv-matte.png");
+    expect(loadScreen(tempShow({ preset: "irs-example" }), "t").scene.layers.tv.matte).toBe("/scene-layers/irs-tv-matte.png");
+    for (const name of ["robot-tv-matte.png", "irs-tv-matte.png"]) {
+      expect(fs.existsSync(path.join(publicDir, "scene-layers", name))).toBe(true);
+    }
+    const style = tvMask({ box: { left: 40, top: 8, width: 30, height: 25 }, mask: "/m.png", matte: "/matte.png" });
+    expect(style["mask-size"]).toBe("100cqw 100cqh");
+    expect(style["mask-position"]).toBe("calc(-40 * 1cqw) calc(-8 * 1cqh)");
+  });
+
+  it("falls back to the screen mask stretched over the box without a matte", () => {
+    const style = tvMask({ box: { left: 40, top: 8, width: 30, height: 25 }, mask: "/m.png", matte: "" });
+    expect(style["mask-image"]).toBe('url("/m.png")');
+    expect(style["mask-size"]).toBe("100% 100%");
+  });
+});
+
+describe("smaller TV of its own", () => {
+  it("is the default, with a wall patch for each built-in scene", () => {
+    const robot = loadScreen(tempShow(), "t").scene.layers.tv;
+    expect(robot.style).toBe("own");
+    expect(robot.ownBox).toEqual({ left: 50.55, top: 10, width: 14.5, height: 14.5 });
+    expect(robot.wall).toBe("/scene-layers/robot-tv-wall.webp");
+    expect(loadScreen(tempShow({ preset: "irs-example" }), "t").scene.layers.tv.wall).toBe("/scene-layers/irs-tv-wall.webp");
+    for (const name of ["robot-tv-wall.webp", "irs-tv-wall.webp"]) {
+      expect(fs.existsSync(path.join(publicDir, "scene-layers", name))).toBe(true);
+    }
+  });
+
+  it("hangs at ownBox, or on the scene's TV with the scene style", () => {
+    const box = { left: 47.4, top: 11.4, width: 20.3, height: 18.4 };
+    const ownBox = { left: 50.55, top: 10, width: 14.5, height: 14.5 };
+    expect(tvBox({ style: "own", box, ownBox })).toEqual(ownBox);
+    expect(tvBox({ style: "scene", box, ownBox })).toEqual(box);
   });
 });

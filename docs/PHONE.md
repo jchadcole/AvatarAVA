@@ -34,7 +34,7 @@ Visitor's mobile ──> Genesys Cloud number (GenesysSC12 org) ──> Architec
         The kiosk page gets the same words and audio levels and shows them on the robot scene (muted)
 ```
 
-- **The start screen** shows "Call {number} from your phone to talk to AVA" in place of the Start button. Set the number on the admin page (Ava tab, **Number visitors call**).
+- **The start screen** shows "Call {number} from your phone to talk to AVA" in place of the Start button. Set the number on the admin page (Phone calls tab, **Number visitors call**).
 - **One call on screen at a time.** If a second person calls while the first is on, both talk to Ava, but the screen stays with the first call.
 - **Talking over Ava** stops her mid-sentence (two words or more, so a cough doesn't), and she answers what the caller said.
 - **Hanging up:** after 40 seconds of silence, 10 minutes on the line, or repeated abuse, Ava says goodbye and ends the call. Staff can also end the call shown on screen with the usual reset (tap the top-left corner three times).
@@ -123,7 +123,7 @@ key are refused.
 3. **Configuration > Credentials**: enter the API key from step 2. Leave the client secret empty. Save, then set the integration to **Active**.
 4. **Architect**: create an **Inbound Call Flow** named "Ava phone line". In its starting task, add **Toolbox > Bot > Call Audio Connector**, pick the "Ava phone line" integration, and set **Connector ID** to `ava`. After it, add a **Disconnect** action. Publish the flow.
 5. **Admin > Telephony > Phone Numbers**: get or pick a number, then in **Admin > Routing > Call Routing** send that number to the new flow.
-6. Put the number on the admin page (Ava tab, **Number visitors call**) and call it.
+6. Put the number on the admin page (Phone calls tab, **Number visitors call**) and call it.
 
 Menu names can differ slightly between Genesys Cloud versions; the help
 article "Audio Connector overview" has the current steps.
@@ -139,7 +139,7 @@ article "Audio Connector overview" has the current steps.
 | `PHONE_ALLOWED_CALLERS` | Optional comma-separated list of caller numbers that may reach Ava; others are hung up on |
 | `PHONE_ALLOW_NO_KEY` | `true` accepts connections with no key. Local tests only |
 
-`"phone"` in `shows/<profile>/show.json` (the main ones are on the admin page's Ava tab):
+`"phone"` in `shows/<profile>/show.json` (the main ones are on the admin page's Phone calls tab):
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -153,9 +153,9 @@ article "Audio Connector overview" has the current steps.
 | `bargeInMinWords` | 2 | Words needed over Ava before she stops |
 | `endpointingMs` | 400 | Pause that ends a caller's sentence. Lower answers sooner but can cut slow talkers off |
 
-To make a phone version of another profile (your IRS one, say), use **New profile** on the admin page to copy it, then on the new profile's Ava tab set **Face** to `image` and **Phone calls** to On.
+To make a phone version of another profile (your IRS one, say), use **New profile** on the admin page to copy it, then on the new profile's Face & voice tab set **Face** to Robot scene picture (`image`), and on its Phone calls tab turn **Phone calls** On.
 
-**Claude backup.** If the AVA fails, is slow or sends nothing (for example after it has ended its own conversation), Claude answers that turn. Claude only knows the booth's knowledge files, so with an AVA that plays a scripted scenario (made-up account or refund details) it may contradict the AVA and say the details aren't real. To prevent that, set **Claude answers if the AVA doesn't** to Off on the Ava tab (`"genesys": {"claudeBackup": false}`); Ava then stays quiet for that turn.
+**Claude backup.** If the AVA fails, is slow or sends nothing (for example after it has ended its own conversation), Claude answers that turn. Claude only knows the booth's knowledge files, so with an AVA that plays a scripted scenario (made-up account or refund details) it may contradict the AVA and say the details aren't real. To prevent that, set **Claude answers if the AVA doesn't** to Off on the Brain tab (`"genesys": {"claudeBackup": false}`); Ava then stays quiet for that turn.
 
 ## Not verified yet
 

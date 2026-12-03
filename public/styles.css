@@ -472,13 +472,25 @@ body.scene-mode #kiosk {
   mask-repeat: no-repeat;
 }
 
+/* The "own" style: a smaller TV with a frame, hung on the wall that covers the scene's TV. */
+#layer-tv.framed {
+  box-sizing: border-box;
+  border: 0.26cqw solid #121316;
+  border-radius: 0.22cqw;
+  box-shadow: 0 0.2cqw 0.8cqw rgb(0 0 0 / 0.4);
+  /* As soft as the rest of the out-of-focus room. */
+  filter: blur(0.04cqw);
+}
+
 #layer-tv img {
   width: 100%;
   height: 100%;
   object-fit: var(--tv-fit, cover);
+  object-position: var(--tv-x, 50%) var(--tv-y, 50%);
   /* The TV is in the background, so it is as soft as the rest of the room. */
   filter: blur(calc(var(--tv-soft, 1) * 0.1cqw)) saturate(0.95);
-  transform: scale(1.02);
+  transform: scale(calc(1.02 * var(--tv-zoom, 1)));
+  transform-origin: var(--tv-x, 50%) var(--tv-y, 50%);
 }
 
 /* Only the bot's top part shows (its box); the rest is behind the desk. */
@@ -705,4 +717,48 @@ body.scene-mode.phone-mode #attract-sub {
   font-weight: 600;
   text-align: center;
   color: #fff;
+}
+
+/* Version 3 with the call box switched off on the admin page (phone.showCallBox). Staff error notes still show. */
+body.phone-mode.no-call-box #attract-sub {
+  display: none;
+}
+
+body.phone-mode.no-call-box #attract:has(#attract-status:empty) {
+  display: none;
+}
+
+/* Version 3: during a call the panel has nothing to show (no mic bar, no suggestions; the
+   words are in the scene's bubbles), and with the call box off neither does the start screen. */
+body.scene-mode.phone-mode.in-visit #panel,
+body.scene-mode.phone-mode.no-call-box:not(.in-visit) #panel:has(#attract-status:empty) {
+  display: none;
+}
+
+/* Version 3 with "Speech bubbles only during a call" (phone.bubblesOnlyInCall): between calls the
+   bubble cover paints the bubbles out of the picture, and their words, headings and wave icons hide. */
+#scene-bubble-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+#scene-bubble-cover[hidden] {
+  display: none;
+}
+
+body.phone-mode.bubbles-in-call:not(.in-visit) #scene-bubble-cover {
+  opacity: 1;
+}
+
+#scene-frame :is(.bubble, .bubble-title, #scene-wave-ava, #scene-wave-caller) {
+  transition: opacity 0.35s ease;
+}
+
+body.phone-mode.bubbles-in-call:not(.in-visit) #scene-frame :is(.bubble, .bubble-title, #scene-wave-ava, #scene-wave-caller) {
+  opacity: 0;
 }

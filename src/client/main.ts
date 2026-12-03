@@ -1,5 +1,5 @@
 import { createFace, createMirrorFace, unlockAudio, voiceLevel, type Face, type Renderer } from "./faces.ts";
-import { botMouth, botRects, flipSpan, visibleSpan } from "./sceneMath.ts";
+import { botMouth, botRects, flipSpan, tvBox, tvMask, visibleSpan } from "./sceneMath.ts";
 
 type ServerMessage =
   | { type: "say"; text: string; audio: string }
@@ -65,6 +65,7 @@ interface SceneConfig {
   avaColor: string;
   callerColor: string;
   idleText: string;
+  bubbleCover: string;
   avaTitle: string;
   callerTitle: string;
   avaTitleBox: SceneBox;
@@ -79,7 +80,22 @@ interface SceneConfig {
 
 /** Agency pictures over the scene (screen.scene.layers); an image of "" leaves the scene as it is. */
 interface SceneLayers {
-  tv: { image: string; box: SceneBox; mask: string; fit: "cover" | "contain"; color: string; softness: number };
+  tv: {
+    image: string;
+    box: SceneBox;
+    mask: string;
+    matte: string;
+    style: "own" | "scene";
+    ownBox: SceneBox;
+    wall: string;
+    wallBox: SceneBox;
+    fit: "cover" | "contain";
+    color: string;
+    softness: number;
+    zoom: number;
+    x: number;
+    y: number;
+  };
   headsetLogo: { image: string; box: SceneBox; backing: string; size: number };
   bot: {
     image: string;
@@ -531,6 +547,9 @@ function showScene(scene: SceneConfig, names: { avaName: string; avatarName: str
   const customBot = Boolean(bot.image);
   // A custom bot stands on the scene without its robot (the plate), when the scene has one.
   setSrc($<HTMLImageElement>("scene-image"), customBot && bot.plate ? bot.plate : scene.image);
+  const cover = $<HTMLImageElement>("scene-bubble-cover");
+  cover.hidden = !scene.bubbleCover;
+  if (scene.bubbleCover) setSrc(cover, scene.bubbleCover);
   const place = (id: string, box: SceneBox) =>
     Object.assign($(id).style, {
       left: `${box.left}%`,
@@ -578,16 +597,27 @@ function setSrc(img: HTMLImageElement, url: string): void {
 /** Shows or hides the agency layers (TV, headset logo, bot) and puts each in its box. */
 function placeLayers(layers: SceneLayers, place: (id: string, box: SceneBox) => void): void {
   const tv = $("layer-tv");
+  const wall = $<HTMLImageElement>("layer-tv-wall");
+  // The "own" style paints out the scene's TV and hangs a smaller one that nothing overlaps.
+  const own = Boolean(layers.tv.image) && layers.tv.style === "own";
   tv.hidden = !layers.tv.image;
+  wall.hidden = !own || !layers.tv.wall;
+  tv.classList.toggle("framed", own);
+  if (own && layers.tv.wall) {
+    place("layer-tv-wall", layers.tv.wallBox);
+    setSrc(wall, layers.tv.wall);
+  }
   if (layers.tv.image) {
-    place("layer-tv", layers.tv.box);
+    place("layer-tv", tvBox(layers.tv));
     setSrc(tv.querySelector("img")!, layers.tv.image);
-    const mask = layers.tv.mask ? `url("${layers.tv.mask}")` : "none";
-    tv.style.setProperty("mask-image", mask);
-    tv.style.setProperty("-webkit-mask-image", mask);
+    const mask = own ? tvMask({ box: layers.tv.box, mask: "", matte: "" }) : tvMask(layers.tv);
+    for (const [key, value] of Object.entries(mask)) tv.style.setProperty(key, value);
     tv.style.setProperty("--tv-fit", layers.tv.fit);
     tv.style.setProperty("--tv-color", layers.tv.color);
     tv.style.setProperty("--tv-soft", String(layers.tv.softness));
+    tv.style.setProperty("--tv-zoom", String(layers.tv.zoom));
+    tv.style.setProperty("--tv-x", `${layers.tv.x}%`);
+    tv.style.setProperty("--tv-y", `${layers.tv.y}%`);
   }
 
   const logo = $("layer-logo");
@@ -1224,7 +1254,7 @@ interface ShowInfo {
   prewarm: boolean;
   renderer: Renderer;
   /** Version 3: visits are phone calls to this number; null for walk-up profiles. */
-  phone?: { number: string } | null;
+  phone?: { number: string; showCallBox: boolean; bubblesOnlyInCall: boolean } | null;
   voice: string;
 }
 
@@ -1272,6 +1302,8 @@ function applyShow(info: ShowInfo): void {
   startButton.textContent = screen.startButton || "Start";
   // Version 3: a visit starts when someone phones in, so there is nothing to tap.
   document.body.classList.toggle("phone-mode", Boolean(info.phone));
+  document.body.classList.toggle("no-call-box", info.phone?.showCallBox === false);
+  document.body.classList.toggle("bubbles-in-call", Boolean(info.phone?.bubblesOnlyInCall));
   sandboxBadge.hidden = !info.sandbox;
   prewarm = Boolean(info.prewarm);
   setSuggestions(startSuggestions);

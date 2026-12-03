@@ -103,10 +103,34 @@ const SceneTvLayer = z.object({
    * in front of it, like heads), so people in front stay in front. "" for none.
    */
   mask: z.string().default("/scene-layers/robot-tv-mask.png"),
+  /**
+   * The same for the whole scene: white where the back wall (and so a TV picture)
+   * can be seen, clear where something stands in front of it (heads, plants, the
+   * painted speech bubbles, the caller's side). It stays lined up with the scene
+   * wherever the box is moved or resized, so those stay in front of a bigger TV.
+   * Used instead of `mask` when set; "" goes back to `mask`.
+   */
+  matte: z.string().default("/scene-layers/robot-tv-matte.png"),
+  /**
+   * "own" (default): the scene's big TV is painted out (`wall`) and a smaller TV
+   * with its own frame hangs at `ownBox`, where no head or bubble overlaps it.
+   * "scene": the picture goes on the scene's own TV screen (`box`, `mask`, `matte`).
+   */
+  style: z.enum(["own", "scene"]).default("own"),
+  /** Where the smaller TV hangs, frame included, in percent of the scene. */
+  ownBox: SceneBox.default({ left: 50.55, top: 10, width: 14.5, height: 14.5 }),
+  /** The wall that covers the scene's own TV for the "own" style (a picture with see-through heads), and where it goes. */
+  wall: z.string().default("/scene-layers/robot-tv-wall.webp"),
+  wallBox: SceneBox.default({ left: 46.6, top: 10.3, width: 26.4, height: 20.4 }),
   /** "cover" fills the screen and crops the image's edges; "contain" shows all of it on the screen's color. */
   fit: z.enum(["cover", "contain"]).default("cover"),
   /** Screen color around a "contain" image. */
   color: z.string().default("#0a1f4d"),
+  /** Size of the image on the screen: 1 as fitted, less leaves a border of the screen color, more zooms in. */
+  zoom: z.number().min(0.3).max(3).default(1),
+  /** Where the image sits on the screen, 0..100 across and down (50 = centered), when it doesn't fill it or is cropped. */
+  x: z.number().min(0).max(100).default(50),
+  y: z.number().min(0).max(100).default(50),
   /** Blur so the image sits in the background like the rest of the room: 0 is sharp, 1 matches the picture. */
   softness: z.number().min(0).max(3).default(1),
 });
@@ -205,6 +229,12 @@ const SceneScreenFields = z.object({
   callerTitleColor: z.string().default("#0d1b4f"),
   /** What the AVA's bubble says before a visit starts. "" leaves it empty. */
   idleText: z.string().default("Hi! Tap Start and ask me anything."),
+  /**
+   * The picture's bubble areas painted out (transparent elsewhere), laid over it to hide
+   * the bubbles between Version 3 calls. "" uses the built-in one for the built-in
+   * pictures; a custom picture without one keeps its (empty) bubbles.
+   */
+  bubbleCover: z.string().default(""),
   /** The glowing sound wave drawn over the picture, moving with the voice and the visitor's mic. */
   wave: SceneWave.default(SceneWave.parse({})),
   /** The robot's light mouth, which glows while AVA speaks. */
@@ -237,7 +267,7 @@ export const SCENE_PRESETS: Record<string, Record<string, unknown>> = {
     },
     // The IRS scene's left side matches the robot scene's, so only its cut-outs differ.
     layers: {
-      tv: { mask: "/scene-layers/irs-tv-mask.png" },
+      tv: { mask: "/scene-layers/irs-tv-mask.png", matte: "/scene-layers/irs-tv-matte.png", wall: "/scene-layers/irs-tv-wall.webp" },
       bot: { plate: "/scene-layers/irs-plate.jpg", foreground: "/scene-layers/irs-foreground.webp" },
     },
   },
@@ -370,6 +400,10 @@ export const ShowFile = z.object({
       enabled: z.boolean().default(false),
       /** The number visitors dial, for the start screen ({{phoneNumber}} in screen text). */
       phoneNumber: z.string().default(""),
+      /** false hides the start screen's "Call … from your phone" box (screen.startPrompt), e.g. while the number is not answering. */
+      showCallBox: z.boolean().default(true),
+      /** true: the scene's speech bubbles (and their headings) show only while a call is on. */
+      bubblesOnlyInCall: z.boolean().default(true),
       /** Spoken first when the brain is Claude. The Genesys AVA greets callers itself. */
       greeting: z.string().optional(),
       /** Replaces kiosk lines that mention the screen or the booth, e.g. "tap one of the options". */
@@ -385,7 +419,7 @@ export const ShowFile = z.object({
       /** Silence that ends the caller's sentence. Lower answers sooner but may cut slow talkers off. */
       endpointingMs: z.number().int().min(10).max(5000).default(400),
     })
-    .default({ enabled: false, phoneNumber: "", cannedLines: {}, maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400 }),
+    .default({ enabled: false, phoneNumber: "", showCallBox: true, bubblesOnlyInCall: true, cannedLines: {}, maxCallMinutes: 10, bargeIn: true, bargeInMinWords: 2, endpointingMs: 400 }),
   greeting: z.string(),
   suggestedQuestions: z.array(z.string()).default([]),
   keyterms: z.array(z.string()).default([]),

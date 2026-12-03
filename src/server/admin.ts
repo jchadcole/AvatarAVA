@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import type { AdminAuth } from "./adminAuth.ts";
 import { ShowFile } from "./config.ts";
 import { ProfileError, type ProfileEdit, type ProfileStore, type RevisionAction } from "./profiles.ts";
-import { saveUpload, sceneForKiosk, UPLOAD_LIMIT_BYTES, UploadError } from "./sceneAssets.ts";
+import { defaultTvImage, saveUpload, sceneForKiosk, UPLOAD_LIMIT_BYTES, UploadError } from "./sceneAssets.ts";
 
 /** What the admin API needs from the running kiosk server. */
 export interface AdminHost {
@@ -112,7 +112,7 @@ export function adminRouter(host: AdminHost, auth: AdminAuth): express.Router {
     const files = host.store.preview(name, { show: req.body?.show });
     const scene = files.show.screen.scene;
     res.json({
-      scene: sceneForKiosk(scene, `/api/admin/profiles/${encodeURIComponent(name)}/assets`),
+      scene: sceneForKiosk(scene, `/api/admin/profiles/${encodeURIComponent(name)}/assets`, defaultTvImage(files.show.version)),
       avaName: files.show.screen.avaName,
       avatarName: files.show.avatarName,
     });

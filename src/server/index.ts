@@ -8,7 +8,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import express from "express";
 import { WebSocketServer, type WebSocket } from "ws";
 import { adminRouter, StartError } from "./admin.ts";
-import { sceneForKiosk } from "./sceneAssets.ts";
+import { defaultTvImage, sceneForKiosk } from "./sceneAssets.ts";
 import { AdminAuth } from "./adminAuth.ts";
 import { KioskGate, positiveInt, seedShows, UsageCap } from "./hosting.ts";
 import { ProfileStore } from "./profiles.ts";
@@ -282,13 +282,13 @@ app.get("/api/show", (_req, res) => {
     screen: {
       ...screen,
       logo: screen.logo && !/^https?:\/\//.test(screen.logo) ? `/show-assets/${screen.logo}` : screen.logo,
-      scene: sceneForKiosk(screen.scene, "/show-assets"),
+      scene: sceneForKiosk(screen.scene, "/show-assets", defaultTvImage(show.version)),
     },
     sandbox,
     prewarm,
     renderer,
     /** Version 3: visits are phone calls, shown on the scene; the kiosk has no Start or talk button. */
-    phone: phone ? { number: phone.settings.phoneNumber } : null,
+    phone: phone ? { number: phone.settings.phoneNumber, showCallBox: phone.settings.showCallBox, bubblesOnlyInCall: phone.settings.bubblesOnlyInCall } : null,
     voice: voiceName,
   });
 });

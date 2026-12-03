@@ -8,6 +8,7 @@ Versions follow [semantic versioning](https://semver.org/): while we are on 0.x,
 
 ### Fixed
 - Version 3: between calls, the area behind the IRIS bubble now shows the office from Chad's clean picture of it (`public/scene-layers/office-clean-ref.jpg`, lined up on the scene), instead of a frosted, blurred rectangle; behind the Taxpayer bubble the window and its leaves are the photo's own, sharp (`scripts/scene-layers/bubble_refill.py`).
+- Version 3: the tan wall the TV hangs on now stands in front of the window glass on its left, with a crisp left edge and a soft shadow on the glass, instead of blurring into it (`scripts/scene-layers/tv_wall.py`).
 
 ### Changed
 - Version 3 (and later) always shows the smaller framed TV, whether phone calls are on or off. With no TV picture set it shows the Genesys logo (`public/scene-layers/genesys-tv.jpg`, from Genesys's Spark design system); a picture set on the Scene layers tab still wins. Versions 1 and 2 are unchanged.

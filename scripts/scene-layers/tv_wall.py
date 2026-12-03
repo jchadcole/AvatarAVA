@@ -20,6 +20,7 @@ SCREEN_BOX = (47.4, 11.4, 20.3, 18.4)  # the old TV's screen, which its mask cov
 DIVIDER = {"robot": (74.621, -0.2121), "irs": (74.755, -0.2230)}
 GAP = 0.55
 OUTLINE = 0.0036  # the painted bubbles' outline width, as a share of the picture's width
+SHADOW = 0.45  # percent of the scene: the wall's shadow on the glass at its left edge
 PLAIN_WALL_END = 67.3  # right of this, the wall color is carried over from the left (see build)
 SCENES = {"robot": ("ava-scene.jpg", "robot-tv-mask.png"), "irs": ("ava-scene-irs.jpg", "irs-tv-mask.png")}
 
@@ -61,6 +62,17 @@ def build(name: str, scene_file: str, mask_file: str) -> Image.Image:
     hole = np.zeros((H, W), np.uint8)
     hole[y0:y1, x0:x1] = 255
     hole = np.asarray(Image.fromarray(hole).filter(ImageFilter.GaussianBlur(W / 800))).astype(np.float32) / 255
+    # The wall stands in front of the glass on its left: a crisp left edge (a slightly darker
+    # side line on the wall), and a soft shadow on the glass just left of it, inside the box.
+    side = x0 + px(SHADOW, W)
+    cols = np.arange(W, dtype=np.float32)
+    hole[y0:y1, x0 : side + 2] = np.clip(cols[x0 : side + 2] - side + 1, 0, 1)[None, :] * hole[y0:y1, side + 3 : side + 4]
+    line = np.clip(1 - np.abs(cols - side - 2) / 2.5, 0, 1)[None, :, None]
+    fill = fill * (1 - 0.12 * line)
+    t_sh = np.clip((cols - x0) / max(1, side - x0), 0, 1)[None, x0:side]
+    rows = slice(y0, y1)
+    fill[rows, x0:side] = a[rows, x0:side] * (1 - 0.35 * t_sh[..., None] ** 1.5)
+    hole[rows, x0:side] = np.maximum(hole[rows, x0:side], (t_sh > 0) * hole[rows, side + 3 : side + 4])
     # Nothing on or past the diagonal divider: the line and the caller's side stay.
     a_pct, b_pct = DIVIDER[name]
     xs = np.arange(W)[None, :] / W * 100

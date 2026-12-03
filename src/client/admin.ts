@@ -4,7 +4,10 @@
  * active profile, or making another one active, updates every kiosk at once.
  */
 
+import { checkSettings } from "./adminChecks.ts";
+import { TABS, type Field, type Read } from "./adminFields.ts";
 import { layersPane } from "./adminLayers.ts";
+import { infoTip } from "./tip.ts";
 
 type Json = Record<string, unknown>;
 
@@ -47,154 +50,12 @@ interface Revision {
   changes: string[];
 }
 
-type Kind = "text" | "textarea" | "lines" | "color" | "number" | "select" | "onoff";
+const PLACEHOLDERS = "{{avatarName}}, {{company}} and {{eventName}} are filled in from the Basics tab.";
 
-interface Field {
-  path: string;
-  label: string;
-  kind: Kind;
-  help?: string;
-  options?: string[];
-  min?: number;
-  max?: number;
-  step?: number;
-}
-
-const PLACEHOLDERS = "{{avatarName}}, {{company}} and {{eventName}} are filled in from the Ava tab.";
-
-/** The form's tabs. Paths are into show.json; anything not here is on the show.json tab. */
-const TABS: { id: string; label: string; intro?: string; fields?: Field[] }[] = [
-  {
-    id: "text",
-    label: "Screen text",
-    intro: PLACEHOLDERS,
-    fields: [
-      { path: "screen.headline", label: "Headline", kind: "text" },
-      { path: "screen.accentText", label: "Accent words in the headline", kind: "text", help: "Drawn in the accent color. Leave empty for none." },
-      { path: "screen.subtitle", label: "Subtitle", kind: "text", help: "Under the headline. Leave empty to hide it." },
-      { path: "screen.logoText", label: "Logo text", kind: "text", help: "Shown when there is no logo picture." },
-      { path: "screen.startPrompt", label: "Start screen line", kind: "text", help: "Above the Start button. Leave empty to hide it." },
-      { path: "screen.startButton", label: "Start button", kind: "text" },
-      { path: "screen.avaName", label: "Ava's name in the transcript", kind: "text" },
-      { path: "screen.visitorName", label: "Visitor's name in the transcript", kind: "text" },
-      {
-        path: "suggestedQuestions",
-        label: "Tap-to-ask buttons",
-        kind: "lines",
-        help: "One per line. Not shown when the Genesys AVA is the brain: it sends its own quick replies.",
-      },
-      { path: "screen.scene.avaTitle", label: "Image scene: Ava's bubble heading", kind: "text", help: "{{avaName}} is Ava's transcript name." },
-      { path: "screen.scene.callerTitle", label: "Image scene: caller's bubble heading", kind: "text" },
-      { path: "screen.scene.idleText", label: "Image scene: Ava's bubble before a visit", kind: "text" },
-    ],
-  },
-  {
-    id: "look",
-    label: "Look",
-    fields: [
-      { path: "screen.accentColor", label: "Accent color", kind: "color" },
-      { path: "screen.waveColor", label: "Sound wave color", kind: "color" },
-      { path: "screen.backgroundColor", label: "Background color", kind: "color" },
-      { path: "screen.logo", label: "Logo picture", kind: "text", help: "A file in this profile's assets folder (e.g. logo.svg) or an https link." },
-      { path: "screen.videoFit", label: "Avatar video fit", kind: "select", options: ["cover", "contain"] },
-      { path: "screen.avatarShare", label: "Avatar's share of the screen", kind: "number", min: 0.3, max: 0.8, step: 0.05 },
-      {
-        path: "screen.scene.preset",
-        label: "Image scene",
-        kind: "select",
-        options: ["robot", "irs-example"],
-        help: "robot is the original scene. irs-example is the example IRS scene, with its bubbles and wave already placed. Switch back here any time.",
-      },
-      {
-        path: "screen.scene.wave.style",
-        label: "Image scene: sound wave",
-        kind: "select",
-        options: ["bars", "line", "speakers"],
-        help: "bars: one glowing wave mid-scene. line: a call line between AVA and the caller that ripples toward the listener. speakers: a small wave in each bubble's heading for whoever is talking.",
-      },
-      { path: "screen.scene.image", label: "Image scene picture file", kind: "text", help: "Leave as is to use the scene above, or a file in assets/ to use your own picture." },
-      { path: "screen.scene.avaColor", label: "Image scene: Ava's text color", kind: "color" },
-      { path: "screen.scene.callerColor", label: "Image scene: caller's text color", kind: "color" },
-    ],
-  },
-  { id: "layers", label: "Scene layers" },
-  {
-    id: "ava",
-    label: "Ava",
-    intro: "Who Ava is, her face, voice and brain. Changes reach a kiosk when its current visitor leaves.",
-    fields: [
-      { path: "version", label: "Version number", kind: "number", min: 1, step: 1, help: "Which demo version this profile is, e.g. 1 for the human avatar." },
-      { path: "versionName", label: "Version name", kind: "text", help: "A short name for the version, e.g. Human avatar or Robot scene." },
-      { path: "avatarName", label: "Ava's name", kind: "text" },
-      { path: "company", label: "Company", kind: "text" },
-      { path: "eventName", label: "Event", kind: "text" },
-      { path: "greeting", label: "Greeting", kind: "textarea", help: "What Ava says when a visit starts (the Genesys AVA uses its own welcome)." },
-      { path: "about", label: "What the booth is about", kind: "textarea", help: "Tells the safety check which questions are on topic." },
-      { path: "renderer", label: "Face", kind: "select", options: ["liveavatar", "anam", "image"] },
-      { path: "avatarId", label: "LiveAvatar avatar ID", kind: "text" },
-      { path: "anamAvatarId", label: "Anam avatar ID", kind: "text" },
-      { path: "elevenLabsVoiceId", label: "ElevenLabs voice ID", kind: "text" },
-      { path: "voice", label: "Deepgram voice (backup)", kind: "text" },
-      { path: "language", label: "Language", kind: "text" },
-      { path: "brain", label: "Brain", kind: "select", options: ["claude", "genesys"] },
-      { path: "genesys.region", label: "Genesys region", kind: "text" },
-      { path: "genesys.deploymentId", label: "Genesys deployment ID", kind: "text" },
-      { path: "genesys.origin", label: "Genesys origin", kind: "text" },
-      {
-        path: "genesys.claudeBackup",
-        label: "Claude answers if the AVA doesn't",
-        kind: "onoff",
-        help: "On: Claude steps in when the Genesys AVA fails, is slow or sends nothing. Off: Ava stays quiet for that turn, so callers only ever hear the AVA's own answers.",
-      },
-      {
-        path: "phone.enabled",
-        label: "Phone calls (Version 3)",
-        kind: "onoff",
-        help: "On: visitors phone Ava from their own mobile and the kiosk shows the call on the robot scene (needs Face: image). The kiosk has no Start or talk button.",
-      },
-      { path: "phone.phoneNumber", label: "Number visitors call", kind: "text", help: "Shown on the start screen wherever the text says {{phoneNumber}}." },
-      {
-        path: "phone.showCallBox",
-        label: "Show the \"Call … from your phone\" box",
-        kind: "onoff",
-        help: "Off hides the box with the number at the bottom of the start screen. Kiosks update as soon as you save (after the current call ends, if one is on screen).",
-      },
-      {
-        path: "phone.bubblesOnlyInCall",
-        label: "Speech bubbles only during a call",
-        kind: "onoff",
-        help: "On: the scene's two speech bubbles appear when a call starts and disappear when it ends. Off: they always show, as in Version 2.",
-      },
-      { path: "phone.greeting", label: "Phone greeting", kind: "textarea", help: "What Ava says when she answers with Claude as the brain (the Genesys AVA uses its own welcome)." },
-      { path: "phone.idleResetSeconds", label: "Hang up after silence (seconds)", kind: "number", min: 10, step: 1 },
-      { path: "phone.maxCallMinutes", label: "Longest call (minutes)", kind: "number", min: 1, step: 1 },
-    ],
-  },
-  {
-    id: "lines",
-    label: "Spoken lines",
-    intro: "Fixed lines Ava says when the guardrails step in or something goes wrong.",
-    fields: [
-      { path: "cannedLines.didNotCatch", label: "Didn't catch that", kind: "textarea" },
-      { path: "cannedLines.suggest", label: "Suggest the buttons", kind: "textarea" },
-      { path: "cannedLines.deflectAbuse", label: "Rude visitor", kind: "textarea" },
-      { path: "cannedLines.endSession", label: "Ending after repeated abuse", kind: "textarea" },
-      { path: "cannedLines.deflectInjection", label: "Attempt to break her rules", kind: "textarea" },
-      { path: "cannedLines.safeFallback", label: "Hand off to a teammate", kind: "textarea" },
-      { path: "cannedLines.error", label: "Error", kind: "textarea" },
-      { path: "cannedLines.goodbye", label: "Goodbye", kind: "textarea" },
-    ],
-  },
-  { id: "persona", label: "Persona" },
-  { id: "knowledge", label: "Knowledge" },
-  { id: "json", label: "show.json" },
-  { id: "history", label: "Change log" },
-];
-
-/** "Version 1 · Human avatar", or the profile name for a profile with no version yet. */
-function versionTitle(p: { name: string; version?: unknown; versionName?: unknown }): string {
-  if (typeof p.version !== "number") return p.name;
-  return [`Version ${p.version}`, typeof p.versionName === "string" ? p.versionName : ""].filter(Boolean).join(" · ");
+/** "Version 1 · Human avatar", or "" for a profile with no version. Shown under the profile's name. */
+function versionLabel(p: { version?: unknown; versionName?: unknown }): string {
+  const parts = [typeof p.version === "number" ? `Version ${p.version}` : "", typeof p.versionName === "string" ? p.versionName : ""];
+  return parts.filter(Boolean).join(" · ");
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -205,7 +66,7 @@ let state: State | null = null;
 /** The profile as loaded, and the working copy being edited. */
 let loaded: Profile | null = null;
 let draft: { show: Json; persona: string; knowledge: KnowledgeFile[] } | null = null;
-let currentTab = "text";
+let currentTab = "basics";
 let currentFile = "";
 
 // ---- Server calls -------------------------------------------------------
@@ -286,9 +147,10 @@ async function loadState(): Promise<void> {
       button.className = "profile";
       button.setAttribute("aria-current", String(p.name === loaded?.name));
       const name = document.createElement("strong");
-      name.textContent = versionTitle(p);
+      // Listed by the profile's own name (e.g. MassMax, IRS); its version and host name go underneath.
+      name.textContent = p.name;
       const detail = document.createElement("span");
-      detail.textContent = [p.version !== null ? p.name : "", p.avatarName, p.eventName].filter(Boolean).join(" · ");
+      detail.textContent = [versionLabel(p), p.avatarName].filter(Boolean).join(" · ");
       button.append(name, detail);
       if (p.name === active) {
         const badge = document.createElement("em");
@@ -305,7 +167,7 @@ async function loadState(): Promise<void> {
     ...state.profiles.map((p) => {
       const option = document.createElement("option");
       option.value = p.name;
-      option.textContent = versionTitle(p);
+      option.textContent = p.name;
       option.selected = p.name === (loaded?.name ?? active);
       return option;
     }),
@@ -385,6 +247,7 @@ function updateSaveBar(): void {
   $<HTMLButtonElement>("revert").disabled = !changed;
   $("save").textContent = loaded?.active ? "Save and go live" : "Save";
   document.body.classList.toggle("dirty", changed);
+  renderChecks();
   if (changed && !$("save-status").dataset.tone) setStatus("Unsaved changes");
   if (!changed && $("save-status").textContent === "Unsaved changes") setStatus("");
 }
@@ -449,13 +312,16 @@ function set(obj: Json, path: string, value: unknown): void {
     if (!target[key] || typeof target[key] !== "object") target[key] = {};
     target = target[key] as Json;
   }
-  target[keys[keys.length - 1]] = value;
+  // An emptied optional number is left out of show.json, so its default applies.
+  if (value === undefined) delete target[keys[keys.length - 1]];
+  else target[keys[keys.length - 1]] = value;
 }
 
 function render(): void {
   if (!loaded || !draft) return;
-  $("profile-name").textContent = versionTitle({ name: loaded.name, ...(loaded.show as Json) });
-  $("profile-note").textContent = `Profile "${loaded.name}". ${
+  $("profile-name").textContent = loaded.name;
+  const label = versionLabel(draft.show);
+  $("profile-note").textContent = `${label ? `${label}. ` : ""}${
     loaded.active ? "Live on the kiosks. Saving updates them right away." : "Not live. Save your edits, then make it active."
   }`;
   $("activate").hidden = loaded.active;
@@ -473,7 +339,8 @@ function render(): void {
       return button;
     }),
   );
-  const tab = TABS.find((t) => t.id === currentTab)!;
+  const tab = TABS.find((t) => t.id === currentTab) ?? TABS[0];
+  currentTab = tab.id;
   jsonArea = null;
   const pane = document.createElement("div");
   pane.className = "pane";
@@ -483,7 +350,7 @@ function render(): void {
     intro.textContent = tab.intro;
     pane.append(intro);
   }
-  if (tab.fields) pane.append(...tab.fields.map(fieldRow));
+  if (tab.sections) pane.append(...tab.sections.map(sectionBox));
   else if (tab.id === "persona") pane.append(personaPane());
   else if (tab.id === "knowledge") pane.append(knowledgePane());
   else if (tab.id === "json") pane.append(jsonPane());
@@ -493,14 +360,93 @@ function render(): void {
   updateSaveBar();
 }
 
+/** A setting as the kiosk would use it: the unsaved edit, else the saved value or its default. */
+const read: Read = (path) => get(draft?.show, path) ?? get(loaded?.effective, path);
+
+/** Settings that contradict each other or would stop this profile starting, above the tabs. */
+function renderChecks(): void {
+  const box = $("checks");
+  if (!loaded || !draft) return void (box.hidden = true);
+  const others = (state?.profiles ?? []).map((p) => ({ name: p.name, version: p.version }));
+  const findings = checkSettings(read, loaded.name, others);
+  box.hidden = !findings.length;
+  if (!findings.length) return;
+  const errors = findings.filter((f) => f.level === "error").length;
+  box.dataset.tone = errors ? "error" : "warn";
+  const summary = document.createElement("summary");
+  summary.textContent = errors
+    ? `Settings check: ${errors} problem${errors === 1 ? "" : "s"} that stop this profile from working`
+    : `Settings check: ${findings.length} setting conflict${findings.length === 1 ? "" : "s"} to look at`;
+  const list = document.createElement("ul");
+  for (const finding of findings) {
+    const li = document.createElement("li");
+    li.dataset.level = finding.level;
+    li.textContent = finding.text;
+    list.append(li);
+  }
+  const wasOpen = (box as HTMLDetailsElement).open;
+  box.replaceChildren(summary, list);
+  (box as HTMLDetailsElement).open = wasOpen || errors > 0;
+}
+
+/** One group of settings, with its rarely changed ones folded under "More settings". */
+function sectionBox(section: { title: string; intro?: string; fields: Field[] }): HTMLElement {
+  // A whole section that does nothing for this profile (e.g. the portrait header on the robot scene)
+  // folds up under one note instead of repeating it on every setting.
+  const reasons = section.fields.map((f) => f.unused?.(read) ?? null);
+  const allUnused = reasons.every(Boolean) && new Set(reasons).size === 1;
+  const box = document.createElement(allUnused ? "details" : "section");
+  box.className = allUnused ? "group folded" : "group";
+  const h = document.createElement("h3");
+  h.textContent = section.title;
+  if (allUnused) {
+    const summary = document.createElement("summary");
+    const note = document.createElement("span");
+    note.className = "unused-note";
+    note.textContent = reasons[0]!;
+    summary.append(h, note);
+    box.append(summary);
+  } else box.append(h);
+  if (section.intro) {
+    const intro = document.createElement("p");
+    intro.className = "muted intro";
+    intro.textContent = section.intro;
+    box.append(intro);
+  }
+  const fields = document.createElement("div");
+  fields.className = "group-fields";
+  fields.append(...section.fields.filter((f) => !f.advanced).map(fieldRow));
+  box.append(fields);
+  const advanced = section.fields.filter((f) => f.advanced);
+  if (advanced.length) {
+    const more = document.createElement("details");
+    more.className = "more";
+    const summary = document.createElement("summary");
+    summary.textContent = `More settings (${advanced.length})`;
+    const inner = document.createElement("div");
+    inner.className = "group-fields";
+    inner.append(...advanced.map(fieldRow));
+    more.append(summary, inner);
+    // Keep it open while one of its settings has an unsaved change.
+    more.open = advanced.some((f) => JSON.stringify(get(draft!.show, f.path)) !== JSON.stringify(get(loaded!.show, f.path)));
+    box.append(more);
+  }
+  return box;
+}
+
 function fieldRow(field: Field): HTMLElement {
   const row = document.createElement("div");
   row.className = `field ${field.kind}`;
   const id = `f-${field.path.replaceAll(".", "-")}`;
+  const head = document.createElement("div");
+  head.className = "field-head";
   const label = document.createElement("label");
   label.htmlFor = id;
   label.textContent = field.label;
-  row.append(label);
+  head.append(label, infoTip(field.tip, field.label));
+  row.append(head);
+  const unused = field.unused?.(read) ?? null;
+  if (unused) row.classList.add("unused");
 
   const own = get(draft!.show, field.path);
   const value = own ?? get(loaded!.effective, field.path) ?? "";
@@ -511,7 +457,10 @@ function fieldRow(field: Field): HTMLElement {
     input.value = Array.isArray(value) ? value.join("\n") : String(value);
   } else if (field.kind === "select") {
     input = document.createElement("select");
-    for (const option of field.options ?? []) input.append(new Option(option, option, false, option === value));
+    const options = field.options ?? [];
+    for (const [optValue, optLabel] of options) input.append(new Option(optLabel, optValue, false, optValue === value));
+    // A value this list doesn't know (typed into show.json) stays as it is.
+    if (value !== "" && !options.some(([v]) => v === value)) input.append(new Option(String(value), String(value), true, true));
   } else if (field.kind === "onoff") {
     input = document.createElement("select");
     input.append(new Option("Off", "off", false, value !== true), new Option("On", "on", false, value === true));
@@ -530,7 +479,9 @@ function fieldRow(field: Field): HTMLElement {
       field.kind === "lines"
         ? raw.split("\n").map((line) => line.trim()).filter(Boolean)
         : field.kind === "number"
-          ? Number(raw)
+          ? raw.trim() === ""
+            ? undefined
+            : Number(raw)
           : field.kind === "onoff"
             ? raw === "on"
             : raw;
@@ -540,6 +491,13 @@ function fieldRow(field: Field): HTMLElement {
   };
   input.addEventListener("input", update);
   input.addEventListener("change", update);
+  // A choice can make other settings used or unused (e.g. Face): redraw so their notes are right.
+  if (input instanceof HTMLSelectElement) {
+    input.addEventListener("change", () => {
+      render();
+      document.getElementById(id)?.focus();
+    });
+  }
 
   let swatch: HTMLInputElement | null = null;
   if (field.kind === "color") {
@@ -557,6 +515,14 @@ function fieldRow(field: Field): HTMLElement {
     row.append(wrap);
   } else row.append(input);
 
+  if (unused) {
+    const note = document.createElement("p");
+    note.className = "unused-note";
+    note.textContent = unused;
+    row.append(note);
+    input.setAttribute("aria-describedby", `${id}-unused`);
+    note.id = `${id}-unused`;
+  }
   if (field.help) {
     const help = document.createElement("p");
     help.className = "help";

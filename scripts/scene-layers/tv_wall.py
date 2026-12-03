@@ -19,6 +19,7 @@ SCREEN_BOX = (47.4, 11.4, 20.3, 18.4)  # the old TV's screen, which its mask cov
 # The wall stops GAP percent short of it, so the line and the caller's side stay as they are.
 DIVIDER = {"robot": (74.621, -0.2121), "irs": (74.755, -0.2230)}
 GAP = 0.55
+OUTLINE = 0.0036  # the painted bubbles' outline width, as a share of the picture's width
 PLAIN_WALL_END = 67.3  # right of this, the wall color is carried over from the left (see build)
 SCENES = {"robot": ("ava-scene.jpg", "robot-tv-mask.png"), "irs": ("ava-scene-irs.jpg", "irs-tv-mask.png")}
 
@@ -67,14 +68,17 @@ def build(name: str, scene_file: str, mask_file: str) -> Image.Image:
     edge = a_pct + b_pct * ys - GAP
     keep *= np.clip((edge - xs) / 0.25, 0, 1).astype(np.float32)
 
-    # The caller's painted bubble pokes over the divider: leave it whole (see-through here).
-    # Its area is the bubble cover's right half, shrunk back from the cover's margin to the bubble.
+    # The caller's painted bubble pokes over the divider: leave it whole (see-through here),
+    # outline included, and nothing more, so the wall (not the old TV's blue) meets the outline.
+    # The bubble is its white inside (within the bubble cover's right half) grown by the outline.
     cover_file = LAYERS / f"{name}-bubble-cover.webp"
     cover = Image.open(cover_file).convert("RGBA")
-    covered = np.zeros((H, W), np.uint8)
-    covered[:, W // 2 :] = (np.asarray(cover.getchannel("A"))[:, W // 2 :] > 0) * 255
-    shrink = int(W * 0.0125) | 1
-    bubble = Image.fromarray(covered).filter(ImageFilter.MinFilter(shrink)).filter(ImageFilter.GaussianBlur(W / 1600))
+    covered = np.zeros((H, W), bool)
+    covered[:, W // 2 :] = np.asarray(cover.getchannel("A"))[:, W // 2 :] > 0
+    white = (a > 215).all(2) & (a.max(2) - a.min(2) < 45) & covered
+    outline = int(W * OUTLINE) * 2 + 1
+    inside = Image.fromarray(white.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))
+    bubble = inside.filter(ImageFilter.MaxFilter(outline)).filter(ImageFilter.GaussianBlur(W / 2400))
     keep *= 1 - np.asarray(bubble).astype(np.float32) / 255
 
     # Between Version 3 calls the bubble cover paints that bubble out, and the wall goes over

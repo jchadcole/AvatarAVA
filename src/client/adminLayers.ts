@@ -154,9 +154,12 @@ export function layersPane(host: LayersHost): HTMLElement {
   const frame = document.createElement("div");
   frame.className = "layers-frame";
   stage.append(frame);
+  const statusRow = document.createElement("div");
+  statusRow.className = "layers-status-row";
   const status = document.createElement("p");
   status.className = "muted layers-status";
-  stage.append(status);
+  statusRow.append(status, pinToggle(stage));
+  stage.append(statusRow);
   wrap.append(stage);
 
   const cards = document.createElement("div");
@@ -1098,4 +1101,37 @@ function img(src: string, cls: string, box: Box | null): HTMLImageElement {
   node.src = src;
   node.draggable = false;
   return node;
+}
+
+const PIN_KEY = "ava-admin-layers-pinned";
+
+/**
+ * A tick box that keeps the preview pinned to the top of the window while the
+ * cards below are scrolled, so a change can be judged as it is made. On unless
+ * unticked; the choice is remembered in this browser.
+ */
+function pinToggle(stage: HTMLElement): HTMLElement {
+  let pinned = true;
+  try {
+    pinned = localStorage.getItem(PIN_KEY) !== "off";
+  } catch {
+    // Storage blocked: keep the default.
+  }
+  stage.classList.toggle("pinned", pinned);
+  const label = document.createElement("label");
+  label.className = "layers-pin";
+  label.title = "Keeps the preview at the top of the window while you scroll down to the settings.";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = pinned;
+  box.addEventListener("change", () => {
+    stage.classList.toggle("pinned", box.checked);
+    try {
+      localStorage.setItem(PIN_KEY, box.checked ? "on" : "off");
+    } catch {
+      // Storage blocked: the choice lasts until the page reloads.
+    }
+  });
+  label.append(box, " Keep preview on screen while scrolling");
+  return label;
 }

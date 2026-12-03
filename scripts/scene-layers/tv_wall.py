@@ -66,11 +66,33 @@ def build(name: str, scene_file: str, mask_file: str) -> Image.Image:
     ys = np.arange(H)[:, None] / H * 100
     edge = a_pct + b_pct * ys - GAP
     keep *= np.clip((edge - xs) / 0.25, 0, 1).astype(np.float32)
+
+    # The caller's painted bubble pokes over the divider: leave it whole (see-through here).
+    # Its area is the bubble cover's right half, shrunk back from the cover's margin to the bubble.
+    cover_file = LAYERS / f"{name}-bubble-cover.webp"
+    cover = Image.open(cover_file).convert("RGBA")
+    covered = np.zeros((H, W), np.uint8)
+    covered[:, W // 2 :] = (np.asarray(cover.getchannel("A"))[:, W // 2 :] > 0) * 255
+    shrink = int(W * 0.0125) | 1
+    bubble = Image.fromarray(covered).filter(ImageFilter.MinFilter(shrink)).filter(ImageFilter.GaussianBlur(W / 1600))
+    keep *= 1 - np.asarray(bubble).astype(np.float32) / 255
+
+    # Between Version 3 calls the bubble cover paints that bubble out, and the wall goes over
+    # the cover: so where the cover meets the wall, it gets the wall too (no old TV showing).
+    wall_alpha = hole * np.clip((edge - xs) / 0.25, 0, 1)
+    c = np.asarray(cover).astype(np.float32)
+    caller = np.zeros((H, W), np.float32)
+    caller[:, W // 2 :] = 1
+    w = (wall_alpha * caller)[..., None]
+    c[..., :3] = c[..., :3] * (1 - w) + fill * w
+    Image.fromarray(c.clip(0, 255).astype(np.uint8), "RGBA").save(cover_file, quality=88)
+
     alpha = (hole * keep)[y0:y1, x0:x1]
     patch = np.dstack([fill[y0:y1, x0:x1].clip(0, 255), alpha * 255]).astype(np.uint8)
     return Image.fromarray(patch, "RGBA")
 
 
+# Run after bubble_refill.py: this also paints the wall into the bubble covers.
 for name, (scene_file, mask_file) in SCENES.items():
     out = LAYERS / f"{name}-tv-wall.webp"
     build(name, scene_file, mask_file).save(out, quality=90)

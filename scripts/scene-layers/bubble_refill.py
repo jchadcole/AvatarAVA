@@ -44,6 +44,29 @@ def blur(a: np.ndarray, sigma: float) -> np.ndarray:
     return a
 
 
+def seam_fix(scene: np.ndarray, fill: np.ndarray, hole: np.ndarray, ring_of: np.ndarray | None = None) -> np.ndarray:
+    """Evens out `fill` so it meets the picture with no visible edge: the difference
+    between the picture and the fill just outside the hole is spread smoothly over the
+    hole (a membrane, solved coarse to fine at small sizes, where it is smooth anyway)."""
+    H, W = hole.shape
+    resize = lambda a, w, h, how=Image.BILINEAR: np.stack([np.asarray(Image.fromarray(a[..., c].astype(np.float32), "F").resize((w, h), how)) for c in range(a.shape[2])], 2)
+    # Measured only on `ring` (covered, but outside the hole): elsewhere the cover is the picture.
+    ring = ((ring_of if ring_of is not None else np.ones((H, W), bool)) & ~hole).astype(np.float32)[..., None]
+    diff_full = (scene - fill) * ring
+    corr = None
+    for step in (64, 32, 16, 8, 4):
+        w, h = W // step, H // step
+        diff = resize(diff_full, w, h) / np.maximum(resize(ring, w, h), 1e-3)
+        inside = np.asarray(Image.fromarray(hole.astype(np.uint8) * 255).resize((w, h), Image.BILINEAR)) > 0
+        start = resize(corr, w, h) if corr is not None else np.zeros_like(diff)
+        corr = np.where(inside[..., None], start, diff).astype(np.float32)
+        for _ in range(400):
+            p = np.pad(corr, ((1, 1), (1, 1), (0, 0)), mode="edge")
+            avg = (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]) / 4
+            corr[inside] = avg[inside]
+    return fill + resize(corr, W, H, Image.BICUBIC)
+
+
 # Measured on the IRS picture (3340 px wide); the robot picture's left side is the same scene.
 REF_W = 3340
 PANE = (110, 410, 280)  # one clear glass pane left of the bubble (x from, x to, down to y), used as the glass texture
@@ -78,8 +101,8 @@ def refill(name: str, scene_file: str, original_cover: Path) -> None:
     # Lower down, the robot's head is just left of the bubble: keep the glass color from above it.
     cut = int(0.21 * H)
     L[cut:] = L[cut - int(10 * k) : cut].mean(0)
-    L = blur(L[:, None], 12 * k)[:, 0]
-    R = blur(R[:, None], 12 * k)[:, 0]
+    L = blur(L[:, None], 30 * k)[:, 0]
+    R = blur(R[:, None], 30 * k)[:, 0]
 
     # Glass texture: the clear pane's fine detail, mirrored side by side across the bubble.
     p0, p1 = int(PANE[0] * k), int(PANE[1] * k)
@@ -99,11 +122,11 @@ def refill(name: str, scene_file: str, original_cover: Path) -> None:
 
     xs = np.arange(W)[None, :]
     t = np.clip((xs - xl[:, None]) / np.maximum(1, (xr - xl)[:, None]), 0, 1)
-    glass = L[:, None] * (1 - t[..., None]) + R[:, None] * t[..., None] + 0.6 * texture
+    glass = L[:, None] * (1 - t[..., None]) + R[:, None] * t[..., None] + 1.0 * texture
     for px in POSTS:
         c = int(px * k)
         glass[:, c - half : c + half] += post
-    glass = blur(glass, 3 * k)
+    glass = blur(glass, 2 * k)
 
     ys = np.arange(H)[:, None] / H
     g0, g1 = GLASS_END
@@ -114,6 +137,11 @@ def refill(name: str, scene_file: str, original_cover: Path) -> None:
 
     out = cover.copy()
     out[..., :3][hole] = fill[hole]
+    # Both bubbles: no visible edge where the cover meets the picture (the "faint rectangles").
+    # The cover reaches ~15 px past each bubble's outline, over real background; how far the
+    # fill is off from the picture there is spread over the bubble so the two meet evenly.
+    bubbles = np.asarray(Image.fromarray(((alpha > 0) * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(int(W * 0.008) | 1))) > 0
+    out[..., :3] = seam_fix(scene, out[..., :3], bubbles, alpha > 0)
     Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGBA").save(cover_file, quality=88)
     print(cover_file, cover_file.stat().st_size)
 

@@ -11,6 +11,8 @@ Versions follow [semantic versioning](https://semver.org/): while we are on 0.x,
 
 ### Fixed
 - Version 3: the painted-out AVA bubble between calls is no longer a dark smudge; it continues the bright glass wall (`scripts/scene-layers/bubble_refill.py`).
+- Version 3: the painted-out bubbles between calls blend into the picture with no faint rectangle (the cover is evened out to meet the picture at its edge).
+- The Taxpayer bubble stays whole: the TV wall leaves the painted bubble where it crosses the divider.
 - The wall that paints out the scene's big TV no longer covers the glowing diagonal line, and now reaches the line so no blue edge of the old TV is left (`scripts/scene-layers/tv_wall.py`, `tv.wallBox` default widened).
 - Version 3: the empty dark bar at the bottom of the scene no longer shows during a call (or on the start screen with the call box switched off).
 

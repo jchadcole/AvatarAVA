@@ -121,7 +121,7 @@ const SceneTvLayer = z.object({
   ownBox: SceneBox.default({ left: 50.55, top: 10, width: 14.5, height: 14.5 }),
   /** The wall that covers the scene's own TV for the "own" style (a picture with see-through heads), and where it goes. */
   wall: z.string().default("/scene-layers/robot-tv-wall.webp"),
-  wallBox: SceneBox.default({ left: 46.6, top: 10.3, width: 22, height: 20.4 }),
+  wallBox: SceneBox.default({ left: 46.6, top: 10.3, width: 26.4, height: 20.4 }),
   /** "cover" fills the screen and crops the image's edges; "contain" shows all of it on the screen's color. */
   fit: z.enum(["cover", "contain"]).default("cover"),
   /** Screen color around a "contain" image. */
